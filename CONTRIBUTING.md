@@ -1,0 +1,129 @@
+# 贡献指南 / Contributing Guide
+
+[中文](#中文) | [English](#english)
+
+---
+
+## 中文
+
+感谢你对本项目的关注！欢迎提交 Issue 和 Pull Request。
+
+### 开发环境搭建
+
+```bash
+# 1. Fork 并克隆项目
+git clone https://github.com/YOUR_USERNAME/canary.git
+cd canary
+
+# 2. 创建虚拟环境
+python3 -m venv .venv
+source .venv/bin/activate
+
+# 3. 安装开发依赖
+pip install -e .
+pip install pytest
+
+# 4. 验证安装
+PYTHONPATH=src python3 -m pytest tests/ -v
+```
+
+### 运行测试
+
+```bash
+# 运行所有测试
+PYTHONPATH=src python3 -m pytest tests/ -v
+
+# 运行单个测试文件
+PYTHONPATH=src python3 -m pytest tests/test_database.py -v
+
+# 使用 Mock 模式运行 API 测试
+CANARY_MOCK=1 PYTHONPATH=src python3 -m pytest tests/test_api.py -v
+```
+
+### 代码规范
+
+- Python 代码遵循 PEP 8
+- 使用类型注解（Type Hints）
+- 函数和类需要有 docstring
+- 测试文件命名格式：`test_<模块名>.py`
+
+### 提交 PR 流程
+
+1. 从 `main` 分支创建新分支：`git checkout -b feature/your-feature`
+2. 进行修改并确保测试通过
+3. 提交时写清楚 commit message
+4. 推送到你的 fork 并创建 Pull Request
+5. 在 PR 描述中说明改了什么、为什么改
+
+### 报告 Bug
+
+请在 Issue 中提供：
+
+- Python 版本和操作系统
+- pymobiledevice3 版本
+- iOS 设备型号和系统版本
+- 复现步骤
+- 错误日志
+
+---
+
+## English
+
+Thanks for your interest in this project! Issues and Pull Requests are welcome.
+
+### Development Setup
+
+```bash
+# 1. Fork and clone
+git clone https://github.com/YOUR_USERNAME/canary.git
+cd canary
+
+# 2. Create virtual environment
+python3 -m venv .venv
+source .venv/bin/activate
+
+# 3. Install dependencies
+pip install -e .
+pip install pytest
+
+# 4. Verify installation
+PYTHONPATH=src python3 -m pytest tests/ -v
+```
+
+### Running Tests
+
+```bash
+# Run all tests
+PYTHONPATH=src python3 -m pytest tests/ -v
+
+# Run a single test file
+PYTHONPATH=src python3 -m pytest tests/test_database.py -v
+
+# Run API tests with Mock mode
+CANARY_MOCK=1 PYTHONPATH=src python3 -m pytest tests/test_api.py -v
+```
+
+### Code Style
+
+- Follow PEP 8 for Python code
+- Use type hints
+- Write docstrings for functions and classes
+- Test file naming: `test_<module_name>.py`
+
+### Pull Request Process
+
+1. Create a branch from `main`: `git checkout -b feature/your-feature`
+2. Make your changes and ensure all tests pass
+3. Write clear commit messages
+4. Push to your fork and create a Pull Request
+5. Describe what changed and why in the PR description
+
+### Bug Reports
+
+Please include in your Issue:
+
+- Python version and OS
+- pymobiledevice3 version
+- iOS device model and version
+- Steps to reproduce
+- Error logs

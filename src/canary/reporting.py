@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+import math
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from .db import Database
+from .presentation import metric_label, metric_unit, ordered_metric_names, status_label
+from .utils import BEIJING_TZ, parse_timestamp
+
+
+class ReportRenderer:
+    def __init__(self, templates_dir: Path) -> None:
+        self.environment = Environment(
+            loader=FileSystemLoader(str(templates_dir)),
+            autoescape=select_autoescape(["html", "xml"]),
+        )
+
+    @staticmethod
+    def _parse_timestamp(value: str | None) -> datetime | None:
+        return parse_timestamp(value, default_tz=BEIJING_TZ)
+
+    @staticmethod
+    def _decimal_places_for_step(step: float) -> int:
+        if not math.isfinite(step) or step <= 0:
+            return 2
+        if step >= 100:
+            return 0
+        if step >= 10:
+            return 0
+        if step >= 1:
+            return 1
+        if step >= 0.1:
+            return 2
+        return min(4, max(0, math.ceil(-math.log10(step))))
+
+    @classmethod
+    def _format_number(cls, value: float | None, step: float = 1.0) -> str:
+        if value is None or not math.isfinite(value):
+            return "-"
+        digits = cls._decimal_places_for_step(step)
+        normalized = 0.0 if abs(value) < 10 ** -(digits + 1) else value
+        return f"{normalized:,.{digits}f}"
+
+    @classmethod
+    def _format_metric_value(cls, value: float | None, unit: str, step: float = 1.0) -> str:
+        return f"{cls._format_number(value, step)}{unit}" if value is not None else "-"
+
+    @staticmethod
+    def _nice_step(range_value: float, target_tick_count: int = 5) -> float:
+        if not math.isfinite(range_value) or range_value <= 0:
+            return 1.0
+        rough_step = range_value / max(target_tick_count - 1, 1)
+        magnitude = 10 ** math.floor(math.log10(rough_step))
+        residual = rough_step / magnitude
+        if residual <= 1:
+            return magnitude
+        if residual <= 2:
+            return 2 * magnitude
+        if residual <= 5:
+            return 5 * magnitude
+        return 10 * magnitude
+
+    @classmethod
+    def _build_y_axis(cls, values: list[float], target_tick_count: int = 5) -> dict[str, Any]:
+        min_value = min(values)
+        max_value = max(values)
+        if min_value == max_value:
+            padding = max(abs(max_value) * 0.12, 1.0)
+            next_min = max(0.0, min_value - padding) if min_value >= 0 else min_value - padding
+            next_max = max_value + padding
+        else:
+            padding = (max_value - min_value) * 0.08
+            next_min = max(0.0, min_value - padding) if min_value >= 0 else min_value - padding
+            next_max = max_value + padding
+        step = cls._nice_step(next_max - next_min, target_tick_count)
+        axis_min = math.floor(next_min / step) * step
+        axis_max = math.ceil(next_max / step) * step
+        ticks: list[float] = []
+        value = axis_min
+        while value <= axis_max + step * 0.5:
+            ticks.append(round(value, 6))
+            value += step
+        return {"min": axis_min, "max": axis_max, "ticks": ticks, "step": step}
+
+    @staticmethod
+    def _build_time_axis(total_duration_sec: float, target_tick_count: int = 5) -> dict[str, Any]:
+        safe_duration = max(float(total_duration_sec or 0.0), 1.0)
+        step = safe_duration / max(target_tick_count - 1, 1)
+        ticks = [(safe_duration * index) / max(target_tick_count - 1, 1) for index in range(target_tick_count)]
+        return {"min": 0.0, "max": safe_duration, "ticks": ticks, "step": step}
+
+    @staticmethod
+    def _format_duration(seconds: float, step: float = 1.0) -> str:
+        if not math.isfinite(seconds):
+            return "-"
+        safe_seconds = max(0.0, float(seconds))
+        if safe_seconds >= 3600:
+            total_minutes = round(safe_seconds / 60)
+            hours = total_minutes // 60
+            minutes = total_minutes % 60
+            return f"{hours}小时{minutes}分"
+        if safe_seconds >= 60:
+            total_seconds = round(safe_seconds)
+            minutes = total_seconds // 60
+            remain_seconds = total_seconds % 60
+            return f"{minutes}分{remain_seconds}秒"
+        digits = 0 if step >= 10 else 1 if step >= 1 else 2
+        return f"{safe_seconds:.{digits}f}秒"
+
+    @staticmethod
+    def _pad_leading_zero_gap(points: list[dict[str, float]]) -> list[dict[str, float]]:
+        if not points:
+            return points
+        first_point = points[0]
+        if not math.isfinite(first_point["time_sec"]) or first_point["time_sec"] <= 0:
+            return points
+        padded = [{"time_sec": 0.0, "value": 0.0}]
+        if first_point["value"] != 0:
+            padded.append({"time_sec": first_point["time_sec"], "value": 0.0})
+        return [*padded, *points]
+
+    @staticmethod
+    def _pad_trailing_value_gap(points: list[dict[str, float]], total_duration_sec: float, fill_value: float = 0.0) -> list[dict[str, float]]:
+        if not points:
+            return points
+        last_point = points[-1]
+        if not math.isfinite(last_point["time_sec"]) or last_point["time_sec"] >= total_duration_sec:
+            return points
+        if last_point["value"] != fill_value:
+            return [*points, {"time_sec": last_point["time_sec"], "value": fill_value}, {"time_sec": total_duration_sec, "value": fill_value}]
+        return [*points, {"time_sec": total_duration_sec, "value": fill_value}]
+
+    @classmethod
+    def _chart(
+        cls,
+        points: list[dict[str, Any]],
+        session: dict[str, Any],
+        unit: str,
+        *,
+        pad_trailing_zero_gap: bool = False,
+        width: int = 860,
+        height: int = 260,
+    ) -> dict[str, Any]:
+        started_at = cls._parse_timestamp(session.get("started_at"))
+        ended_at = cls._parse_timestamp(session.get("ended_at"))
+        normalized: list[dict[str, float | None]] = []
+
+        for index, point in enumerate(points):
+            raw_value = point.get("value")
+            if raw_value is None:
+                continue
+            value = float(raw_value)
+            if not math.isfinite(value):
+                continue
+            point_ts = cls._parse_timestamp(point.get("ts"))
+            elapsed_sec = None
+            if started_at and point_ts:
+                elapsed_sec = max(0.0, (point_ts - started_at).total_seconds())
+            normalized.append({"index": float(index), "value": value, "elapsed_sec": elapsed_sec})
+
+        if not normalized:
+            return {
+                "has_data": False,
+                "width": width,
+                "height": height,
+                "summary_text": "",
+                "min_text": "-",
+                "max_text": "-",
+                "y_step": 1.0,
+            }
+
+        max_elapsed = max((point["elapsed_sec"] or 0.0) for point in normalized)
+        total_duration_sec = 0.0
+        if started_at and ended_at:
+            total_duration_sec = max(0.0, (ended_at - started_at).total_seconds())
+        total_duration_sec = max(total_duration_sec, max_elapsed)
+        if total_duration_sec <= 0:
+            total_duration_sec = max(len(normalized) - 1, 1)
+
+        fallback_denominator = max(len(normalized) - 1, 1)
+        chart_points = [
+            {
+                "value": float(point["value"] or 0.0),
+                "time_sec": float(point["elapsed_sec"]) if point["elapsed_sec"] is not None else (index / fallback_denominator) * total_duration_sec,
+            }
+            for index, point in enumerate(normalized)
+        ]
+
+        actual_values = [point["value"] for point in chart_points]
+        chart_points = cls._pad_leading_zero_gap(chart_points)
+        if pad_trailing_zero_gap:
+            chart_points = cls._pad_trailing_value_gap(chart_points, total_duration_sec, 0.0)
+        axis_values = [point["value"] for point in chart_points]
+        min_value = min(actual_values)
+        max_value = max(actual_values)
+        padding = {"top": 24, "right": 24, "bottom": 44, "left": 72}
+        plot_width = width - padding["left"] - padding["right"]
+        plot_height = height - padding["top"] - padding["bottom"]
+        y_axis = cls._build_y_axis(axis_values)
+        x_axis = cls._build_time_axis(total_duration_sec)
+
+        coords = []
+        for point in chart_points:
+            x = padding["left"] + (point["time_sec"] / max(x_axis["max"], 1.0)) * plot_width
+            y = padding["top"] + (1 - (point["value"] - y_axis["min"]) / max(y_axis["max"] - y_axis["min"], 1.0)) * plot_height
+            coords.append({"x": x, "y": y, "value": point["value"]})
+
+        return {
+            "has_data": True,
+            "width": width,
+            "height": height,
+            "padding": padding,
+            "plot_width": plot_width,
+            "plot_height": plot_height,
+            "polyline": " ".join(f"{point['x']:.2f},{point['y']:.2f}" for point in coords),
+            "last_point": coords[-1],
+            "x_ticks": [
+                {
+                    "x": padding["left"] + (tick / max(x_axis["max"], 1.0)) * plot_width,
+                    "label": cls._format_duration(tick, x_axis["step"]),
+                }
+                for tick in x_axis["ticks"]
+            ],
+            "y_ticks": [
+                {
+                    "y": padding["top"] + (1 - (tick - y_axis["min"]) / max(y_axis["max"] - y_axis["min"], 1.0)) * plot_height,
+                    "label": cls._format_number(tick, y_axis["step"]),
+                }
+                for tick in y_axis["ticks"]
+            ],
+            "x_axis_label": "运行时间",
+            "y_axis_label": f"数值 ({unit})" if unit else "数值",
+            "summary_text": f"Min {cls._format_metric_value(min_value, unit, y_axis['step'])} · Max {cls._format_metric_value(max_value, unit, y_axis['step'])}",
+            "min_text": cls._format_metric_value(min_value, unit, y_axis["step"]),
+            "max_text": cls._format_metric_value(max_value, unit, y_axis["step"]),
+            "y_step": y_axis["step"],
+        }
+
+    def build_session_report_context(self, db: Database, session_id: str) -> dict[str, Any]:
+        session = db.get_session(session_id)
+        if not session:
+            raise ValueError(f"Unknown session {session_id}")
+        summary = db.metric_summary(session_id)
+        metric_series = db.metric_series(session_id, slim=True)
+        ordered_metrics = ordered_metric_names(session.get("metrics"), summary.keys())
+        report_metrics = []
+        for metric_name in ordered_metrics:
+            unit = metric_unit(metric_name)
+            stats = summary[metric_name]
+            chart = self._chart(
+                metric_series.get(metric_name, []),
+                session,
+                unit,
+                pad_trailing_zero_gap=metric_name == "app_network_kbps",
+            )
+            step = float(chart.get("y_step", 1.0))
+            report_metrics.append(
+                {
+                    "metric_name": metric_name,
+                    "label": metric_label(metric_name),
+                    "unit": unit,
+                    "stats": stats,
+                    "chart": chart,
+                    "headline_value": self._format_metric_value(
+                        stats.get("max") if metric_name == "app_energy_impact" else stats.get("avg"),
+                        unit,
+                        step,
+                    ),
+                    "headline_caption": "累计总量" if metric_name == "app_energy_impact" else "平均值",
+                    "avg_text": self._format_metric_value(stats.get("avg"), unit, step),
+                    "min_text": self._format_metric_value(stats.get("min"), unit, step),
+                    "max_text": self._format_metric_value(stats.get("max"), unit, step),
+                }
+            )
+        report_alerts = [
+            {
+                **alert,
+                "metric_label": metric_label(alert["metric_name"]),
+            }
+            for alert in db.list_alerts(session_id)
+        ]
+        logs = db.list_logs(session_id, limit=200)
+        platform_issues = [
+            log
+            for log in logs
+            if log.get("source") == "platform" and log.get("level") in {"WARNING", "ERROR"}
+        ]
+        return {
+            "session": session,
+            "report_metrics": report_metrics,
+            "logs": logs,
+            "alerts": report_alerts,
+            "status_label": status_label(session.get("status", "")),
+            "platform_issues": platform_issues,
+            "has_metric_data": bool(report_metrics),
+        }
+
+    def render_session_report_html(self, db: Database, session_id: str) -> str:
+        template = self.environment.get_template("report.html")
+        return template.render(**self.build_session_report_context(db, session_id))
+
+    def render_session_report(self, db: Database, session_id: str, output_path: Path) -> Path:
+        html = self.render_session_report_html(db, session_id)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(html, encoding="utf-8")
+        return output_path

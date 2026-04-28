@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+dist/
+build/
+*.whl
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Project data & artifacts
+data/
+artifacts/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.jsonl
+
+# Test & coverage
+.pytest_cache/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# Reports output
+reports/
+
+# Local agent/tooling state
+.opencode/
+
+# Environment
+.env
+.env.*
+!.env.*.example

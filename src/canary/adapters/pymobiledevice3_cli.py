@@ -1,0 +1,379 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..schemas import AppInfo, DeviceInfo
+from ..settings import Settings
+from ..utils import utc_now
+from .base import (
+    AdapterError,
+    BaseMobileAdapter,
+    DeveloperServicesError,
+    JsonlStreamHandle,
+    StreamHandle,
+    SubprocessJsonlFileStream,
+    SubprocessLineStream,
+    TunnelRequiredError,
+)
+
+
+@dataclass(slots=True)
+class CommandResult:
+    stdout: str
+    stderr: str
+    returncode: int
+
+
+class Pymobiledevice3CliAdapter(BaseMobileAdapter):
+    mode = "pymobiledevice3"
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.python_bin = settings.pymobiledevice3_python
+        self._tunneld_handle: StreamHandle | None = None
+
+    def _base_command(self) -> list[str]:
+        return [self.python_bin, "-m", "pymobiledevice3", "--no-color"]
+
+    @staticmethod
+    def _classify_failure(stdout: str, stderr: str) -> Exception | None:
+        text = "\n".join(part for part in (stdout, stderr) if part).strip()
+        if not text:
+            return None
+        if "Unable to connect to Tunneld" in text:
+            return TunnelRequiredError(
+                "iOS 17+ developer services require tunneld. "
+                "Please start it in a terminal first:\n"
+                "sudo python3 -m pymobiledevice3 remote tunneld"
+            )
+        if "Failed to access an invalid lockdown service" in text or "DeveloperDiskImage.dmg" in text:
+            return DeveloperServicesError(
+                "Developer services are unavailable. Make sure Developer Mode is enabled and the device is ready for DVT access."
+            )
+        return None
+
+    def _device_args(self, device: DeviceInfo, *, developer: bool = False) -> list[str]:
+        mode = self.settings.device_selector_mode
+        if mode == "udid":
+            return ["--udid", device.udid]
+        if mode == "tunnel":
+            return ["--tunnel", device.udid]
+        if developer and self.settings.prefer_tunnel_for_ios17:
+            ios_major = device.ios_major
+            if ios_major is not None and ios_major >= 17:
+                return ["--tunnel", device.udid]
+        return ["--udid", device.udid]
+
+    def _helper_env(self) -> dict[str, str]:
+        env = os.environ.copy()
+        src_dir = str((self.settings.base_dir / "src").resolve())
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = src_dir if not existing else f"{src_dir}{os.pathsep}{existing}"
+        return env
+
+    def _helper_selector(self, device: DeviceInfo) -> str:
+        mode = self.settings.device_selector_mode
+        if mode in {"udid", "tunnel"}:
+            return mode
+        if self.settings.prefer_tunnel_for_ios17 and (device.ios_major or 0) >= 17:
+            return "tunnel"
+        return "udid"
+
+    def _metric_helper_command(self, stream_name: str, device: DeviceInfo, pid: int, output_path: Path) -> list[str]:
+        return [
+            self.python_bin,
+            "-m",
+            "canary.metric_stream_helper",
+            stream_name,
+            "--selector",
+            self._helper_selector(device),
+            "--device",
+            device.udid,
+            "--pid",
+            str(pid),
+            "--output",
+            str(output_path),
+        ]
+
+    async def _run(
+        self,
+        command: list[str],
+        *,
+        timeout: float = 30.0,
+        check: bool = True,
+    ) -> CommandResult:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout_bytes, stderr_bytes = await asyncio.wait_for(process.communicate(), timeout=timeout)
+        result = CommandResult(
+            stdout=stdout_bytes.decode("utf-8", errors="replace"),
+            stderr=stderr_bytes.decode("utf-8", errors="replace"),
+            returncode=int(process.returncode or 0),
+        )
+        classified = self._classify_failure(result.stdout, result.stderr)
+        if classified is not None:
+            raise classified
+        if check and result.returncode != 0:
+            raise AdapterError(
+                f"Command failed ({result.returncode}): {' '.join(command)}\n{result.stderr or result.stdout}"
+            )
+        return result
+
+    async def _run_json(self, command: list[str], *, timeout: float = 30.0) -> Any:
+        result = await self._run(command, timeout=timeout)
+        try:
+            return json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise AdapterError(f"Failed to parse JSON from {' '.join(command)}\n{result.stdout}") from exc
+
+    async def list_devices(self) -> list[DeviceInfo]:
+        data = await self._run_json(self._base_command() + ["usbmux", "list"], timeout=20.0)
+        if not isinstance(data, list):
+            raise AdapterError("Unexpected usbmux list payload")
+        devices = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            connection_type = (item.get("ConnectionType") or "").strip()
+            if connection_type and connection_type.upper() != "USB":
+                continue
+            devices.append(
+                DeviceInfo(
+                    udid=item.get("UniqueDeviceID") or item.get("Identifier") or "",
+                    name=item.get("DeviceName") or item.get("Identifier") or "Unknown iOS Device",
+                    product_type=item.get("ProductType"),
+                    product_version=item.get("ProductVersion"),
+                    build_version=item.get("BuildVersion"),
+                    connection_type=connection_type or None,
+                    device_class=item.get("DeviceClass"),
+                    last_seen_at=utc_now(),
+                    raw=item,
+                )
+            )
+        return devices
+
+    async def get_device_hardware_info(self, device: DeviceInfo) -> dict[str, Any]:
+        """通过 developer dvt device-information 获取设备硬件信息。"""
+        command = self._base_command() + [
+            "developer",
+            "dvt",
+            "device-information",
+            *self._device_args(device, developer=True),
+        ]
+        try:
+            data = await self._run_json(command, timeout=30.0)
+        except AdapterError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    async def list_apps(self, device: DeviceInfo) -> list[AppInfo]:
+        data = await self._run_json(
+            self._base_command() + ["apps", "list", *self._device_args(device), "--type", "User"],
+            timeout=60.0,
+        )
+        apps: list[AppInfo] = []
+        if isinstance(data, dict):
+            iterable = data.items()
+        elif isinstance(data, list):
+            iterable = []
+            for item in data:
+                if isinstance(item, dict):
+                    bundle_id = item.get("CFBundleIdentifier") or item.get("bundleIdentifier") or item.get("BundleIdentifier")
+                    if bundle_id:
+                        iterable.append((bundle_id, item))
+        else:
+            iterable = []
+
+        for bundle_id, metadata in iterable:
+            if not isinstance(metadata, dict):
+                continue
+            apps.append(
+                AppInfo(
+                    bundle_id=bundle_id,
+                    name=metadata.get("CFBundleDisplayName")
+                    or metadata.get("CFBundleName")
+                    or metadata.get("DisplayName")
+                    or bundle_id,
+                    app_type=metadata.get("ApplicationType"),
+                    version=metadata.get("CFBundleVersion"),
+                    short_version=metadata.get("CFBundleShortVersionString"),
+                    executable_name=metadata.get("CFBundleExecutable"),
+                    raw=metadata,
+                )
+            )
+        apps.sort(key=lambda item: item.name.lower())
+        return apps
+
+    async def get_process_pid(self, device: DeviceInfo, bundle_id: str) -> int | None:
+        command = self._base_command() + [
+            "developer",
+            "dvt",
+            "process-id-for-bundle-id",
+            *self._device_args(device, developer=True),
+            bundle_id,
+        ]
+        try:
+            result = await self._run(command, timeout=30.0, check=False)
+        except (TunnelRequiredError, DeveloperServicesError):
+            raise
+        except AdapterError:
+            return None
+        text = result.stdout.strip()
+        if result.returncode != 0 or not text:
+            classified = self._classify_failure(result.stdout, result.stderr)
+            if classified is not None:
+                raise classified
+            return None
+        try:
+            pid = int(text.splitlines()[-1].strip())
+        except ValueError:
+            return None
+        # PID 0 不是有效的用户应用进程，过滤掉
+        return pid if pid > 0 else None
+
+    async def get_battery_snapshot(self, device: DeviceInfo) -> dict[str, Any]:
+        data = await self._run_json(
+            self._base_command() + ["diagnostics", "battery", "single", *self._device_args(device)],
+            timeout=20.0,
+        )
+        if not isinstance(data, dict):
+            raise AdapterError("Unexpected battery payload")
+        return data
+
+    async def _spawn_lines(self, command: list[str]) -> SubprocessLineStream:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        return SubprocessLineStream(process)
+
+    async def _spawn_metric_helper(self, command: list[str], output_path: Path) -> JsonlStreamHandle:
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env=self._helper_env(),
+        )
+        return SubprocessJsonlFileStream(process, output_path)
+
+    async def start_sysmon_stream(self, device: DeviceInfo, pid: int, interval_ms: int) -> JsonlStreamHandle:
+        temp_file = Path(tempfile.mkstemp(prefix="ios-perf-sysmon-", suffix=".jsonl")[1])
+        command = self._base_command() + [
+            "developer",
+            "dvt",
+            "sysmon",
+            "process",
+            "monitor",
+            "process",
+            *self._device_args(device, developer=True),
+            "--filter",
+            f"pid={pid}",
+            "--choose",
+            "first",
+            "--interval",
+            str(interval_ms),
+            "--key",
+            "pid",
+            "--key",
+            "name",
+            "--key",
+            "cpuUsage",
+            "--key",
+            "physFootprint",
+            "--key",
+            "memResidentSize",
+            "--key",
+            "threadCount",
+            "--output",
+            str(temp_file),
+        ]
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        return SubprocessJsonlFileStream(process, temp_file)
+
+    async def start_energy_stream(self, device: DeviceInfo, pid: int) -> SubprocessLineStream:
+        command = self._base_command() + [
+            "developer",
+            "dvt",
+            "energy",
+            *self._device_args(device, developer=True),
+            str(pid),
+        ]
+        return await self._spawn_lines(command)
+
+    async def start_network_stream(self, device: DeviceInfo, pid: int) -> JsonlStreamHandle:
+        temp_file = Path(tempfile.mkstemp(prefix="ios-perf-network-", suffix=".jsonl")[1])
+        return await self._spawn_metric_helper(self._metric_helper_command("network", device, pid, temp_file), temp_file)
+
+    async def start_graphics_stream(self, device: DeviceInfo, pid: int) -> JsonlStreamHandle:
+        temp_file = Path(tempfile.mkstemp(prefix="ios-perf-graphics-", suffix=".jsonl")[1])
+        return await self._spawn_metric_helper(self._metric_helper_command("graphics", device, pid, temp_file), temp_file)
+
+    async def start_tunneld(self) -> StreamHandle | None:
+        if self._tunneld_handle is not None:
+            return self._tunneld_handle
+        base = [*self._base_command(), "remote", "tunneld"]
+        # Windows 上没有 sudo，管理员权限由用户自行保证
+        command = base if sys.platform == "win32" else ["sudo", "-n", *base]
+        manual_hint = (
+            "python -m pymobiledevice3 remote tunneld"
+            if sys.platform == "win32"
+            else "sudo python3 -m pymobiledevice3 remote tunneld"
+        )
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        await asyncio.sleep(0.5)
+        if process.returncode is not None and process.returncode != 0:
+            output = b""
+            if process.stdout is not None:
+                output = await process.stdout.read()
+            text = output.decode("utf-8", errors="replace").strip()
+            raise TunnelRequiredError(
+                "无法从网络服务自动启动隧道。"
+                "请在终端中运行此命令：\n"
+                f"{manual_hint}\n"
+                f"{text}"
+            )
+        self._tunneld_handle = SubprocessLineStream(process)
+        return self._tunneld_handle
+
+    async def tunneld_running(self) -> bool:
+        if self._tunneld_handle is not None:
+            return True
+        # 跨平台：尝试连接 tunneld 默认 HTTP 端口 (pymobiledevice3 默认 49151)
+        try:
+            _, writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", 49151), timeout=2.0,
+            )
+            writer.close()
+            await writer.wait_closed()
+            return True
+        except (OSError, asyncio.TimeoutError):
+            pass
+        # Unix fallback: pgrep（Windows 上不存在，会跳过）
+        pgrep = shutil.which("pgrep")
+        if pgrep:
+            result = await self._run(
+                [pgrep, "-f", "pymobiledevice3 remote tunneld"],
+                timeout=5.0, check=False,
+            )
+            return result.returncode == 0
+        return False

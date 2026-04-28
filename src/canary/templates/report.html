@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{{ session.session_name }}</title>
+    <style>
+      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #f5f6f8; color: #17202a; }
+      .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 20px 48px; }
+      .hero { background: linear-gradient(135deg, #0f6cbd, #0e3c66); color: white; border-radius: 24px; padding: 28px; }
+      h1, h2, h3 { margin: 0; }
+      .muted { opacity: 0.8; margin-top: 8px; }
+      .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 24px 0; }
+      .card { background: white; border-radius: 18px; padding: 18px; box-shadow: 0 12px 32px rgba(15, 39, 68, 0.08); }
+      .chart-card { padding: 20px; }
+      .chart-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+      .headline-group { min-width: 0; }
+      .metric { font-size: 28px; font-weight: 700; margin-top: 10px; }
+      .chart-meta { color: #60758b; font-size: 13px; text-align: right; }
+      .list { background: white; border-radius: 18px; padding: 18px; margin-top: 20px; box-shadow: 0 12px 32px rgba(15, 39, 68, 0.08); }
+      .log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 6px 0; border-bottom: 1px solid #eef2f7; }
+      .row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid #eef2f7; }
+      .row span:last-child { text-align: right; overflow-wrap: anywhere; }
+      .chip { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #e9f2ff; color: #0f6cbd; font-size: 12px; }
+      .chart-svg { width: 100%; height: 240px; display: block; margin: 6px 0 10px; }
+      .empty-chart { color: #7b8da2; font-size: 13px; padding: 24px 0 8px; }
+      @media (max-width: 720px) {
+        .wrap { padding: 20px 14px 40px; }
+        .chart-card { padding: 16px; }
+        .chart-svg { height: 220px; }
+        .chart-meta { text-align: left; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <section class="hero">
+        <div class="chip">{{ status_label }}</div>
+        <h1>{{ session.session_name }}</h1>
+        <p class="muted">
+          设备：{{ session.device_udid }} | 应用：{{ session.bundle_id or "-" }} | 开始时间：{{ session.started_at or "-" }} | 结束时间：{{ session.ended_at or "-" }}
+        </p>
+      </section>
+
+      <section class="grid">
+        {% if report_metrics %}
+          {% for item in report_metrics %}
+            <div class="card chart-card">
+              <div class="chart-card-head">
+                <div class="headline-group">
+                  <strong>{{ item.label }}</strong>
+                  <div class="metric">{{ item.headline_value }}</div>
+                  <div class="muted">{{ item.headline_caption }}</div>
+                </div>
+                <div class="chart-meta">{{ item.chart.summary_text }}</div>
+              </div>
+              {% if item.chart.has_data %}
+                <svg class="chart-svg" viewBox="0 0 {{ item.chart.width }} {{ item.chart.height }}" preserveAspectRatio="none">
+                  <rect x="0" y="0" width="{{ item.chart.width }}" height="{{ item.chart.height }}" rx="18" fill="#f7fbff"></rect>
+                  {% for tick in item.chart.y_ticks %}
+                    <line
+                      x1="{{ item.chart.padding.left }}"
+                      y1="{{ "%.2f"|format(tick.y) }}"
+                      x2="{{ item.chart.width - item.chart.padding.right }}"
+                      y2="{{ "%.2f"|format(tick.y) }}"
+                      stroke="#dbe7f2"
+                      stroke-dasharray="4 4"
+                    ></line>
+                    <text x="{{ item.chart.padding.left - 10 }}" y="{{ "%.2f"|format(tick.y + 4) }}" text-anchor="end" font-size="12" fill="#60758b">{{ tick.label }}</text>
+                  {% endfor %}
+                  {% for tick in item.chart.x_ticks %}
+                    <line
+                      x1="{{ "%.2f"|format(tick.x) }}"
+                      y1="{{ item.chart.padding.top }}"
+                      x2="{{ "%.2f"|format(tick.x) }}"
+                      y2="{{ item.chart.height - item.chart.padding.bottom }}"
+                      stroke="#eef4f9"
+                    ></line>
+                    <text x="{{ "%.2f"|format(tick.x) }}" y="{{ item.chart.height - 16 }}" text-anchor="middle" font-size="12" fill="#60758b">{{ tick.label }}</text>
+                  {% endfor %}
+                  <line
+                    x1="{{ item.chart.padding.left }}"
+                    y1="{{ item.chart.height - item.chart.padding.bottom }}"
+                    x2="{{ item.chart.width - item.chart.padding.right }}"
+                    y2="{{ item.chart.height - item.chart.padding.bottom }}"
+                    stroke="#a8bfd6"
+                  ></line>
+                  <line
+                    x1="{{ item.chart.padding.left }}"
+                    y1="{{ item.chart.padding.top }}"
+                    x2="{{ item.chart.padding.left }}"
+                    y2="{{ item.chart.height - item.chart.padding.bottom }}"
+                    stroke="#a8bfd6"
+                  ></line>
+                  <polyline fill="none" stroke="#0b6fbf" stroke-width="3" points="{{ item.chart.polyline }}"></polyline>
+                  <circle cx="{{ "%.2f"|format(item.chart.last_point.x) }}" cy="{{ "%.2f"|format(item.chart.last_point.y) }}" r="4" fill="#0b6fbf"></circle>
+                  <text
+                    x="{{ "%.2f"|format(item.chart.padding.left + item.chart.plot_width / 2) }}"
+                    y="{{ item.chart.height - 2 }}"
+                    text-anchor="middle"
+                    font-size="12"
+                    fill="#60758b"
+                  >{{ item.chart.x_axis_label }}</text>
+                  <text
+                    x="20"
+                    y="{{ "%.2f"|format(item.chart.padding.top + item.chart.plot_height / 2) }}"
+                    text-anchor="middle"
+                    font-size="12"
+                    fill="#60758b"
+                    transform="rotate(-90 20 {{ "%.2f"|format(item.chart.padding.top + item.chart.plot_height / 2) }})"
+                  >{{ item.chart.y_axis_label }}</text>
+                </svg>
+              {% else %}
+                <div class="empty-chart">暂无折线数据</div>
+              {% endif %}
+              <div class="row"><span>Max</span><span>{{ item.max_text }}</span></div>
+              <div class="row"><span>Min</span><span>{{ item.min_text }}</span></div>
+              {% if item.metric_name != "app_energy_impact" %}
+                <div class="row"><span>avg</span><span>{{ item.avg_text }}</span></div>
+              {% endif %}
+              <div class="row"><span>采样点</span><span>{{ item.stats.count }}</span></div>
+            </div>
+          {% endfor %}
+        {% else %}
+          <div class="card">
+            <strong>暂无可展示的指标采样</strong>
+            <p class="muted">
+               这次会话没有写入任何数值型采样。若已勾选 CPU、内存、网络、屏幕帧率或耗电，请优先查看下面的诊断信息和最近日志。
+            </p>
+            <div class="row"><span>已选采集项</span><span>{{ (session.metrics or []) | join(" / ") or "-" }}</span></div>
+          </div>
+        {% endif %}
+      </section>
+
+      {% if platform_issues %}
+        <section class="list">
+          <h2>诊断信息</h2>
+          {% for issue in platform_issues[-10:] %}
+            <div class="row"><span>{{ issue.level }}</span><span>{{ issue.message }}</span></div>
+          {% endfor %}
+        </section>
+      {% endif %}
+
+      <section class="list">
+        <h2>告警</h2>
+        {% if alerts %}
+          {% for alert in alerts %}
+            <div class="row"><span>{{ alert.metric_label }}</span><span>{{ alert.message }}</span></div>
+          {% endfor %}
+        {% else %}
+          <p class="muted">没有告警</p>
+        {% endif %}
+      </section>
+
+      <section class="list">
+        <h2>最近日志</h2>
+        {% if logs %}
+          {% for log in logs[-80:] %}
+            <div class="log">{{ log.ts }} [{{ log.source }}] {{ log.message }}</div>
+          {% endfor %}
+        {% else %}
+          <p class="muted">没有日志</p>
+        {% endif %}
+      </section>
+    </div>
+  </body>
+</html>
