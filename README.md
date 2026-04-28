@@ -67,7 +67,7 @@
 
 ```bash
 # 1. 克隆项目
-git clone https://github.com/YOUR_USERNAME/canary.git
+git clone https://github.com/GuLu-Mi/Canary/.git
 cd canary
 
 # 2. 安装依赖
@@ -300,7 +300,7 @@ A real-time **iOS performance monitoring platform, native iOS 17+ support**.
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/YOUR_USERNAME/canary.git
+git clone https://github.com/GuLu-Mi/Canary/.git
 cd canary
 
 # 2. Install dependencies

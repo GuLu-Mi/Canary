@@ -12,7 +12,7 @@
 
 ```bash
 # 1. Fork 并克隆项目
-git clone https://github.com/YOUR_USERNAME/canary.git
+git clone https://github.com/GuLu-Mi/Canary/.git
 cd canary
 
 # 2. 创建虚拟环境
@@ -75,7 +75,7 @@ Thanks for your interest in this project! Issues and Pull Requests are welcome.
 
 ```bash
 # 1. Fork and clone
-git clone https://github.com/YOUR_USERNAME/canary.git
+git clone https://github.com/GuLu-Mi/Canary/.git
 cd canary
 
 # 2. Create virtual environment
