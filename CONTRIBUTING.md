@@ -22,23 +22,50 @@ source .venv/bin/activate
 # 3. 安装开发依赖
 pip install -e .
 pip install pytest
+npm --prefix frontend install
 
 # 4. 验证安装
-PYTHONPATH=src python3 -m pytest tests/ -v
+npm --prefix frontend run test
+PYTHONPATH=src pytest -v
 ```
 
 ### 运行测试
 
 ```bash
 # 运行所有测试
-PYTHONPATH=src python3 -m pytest tests/ -v
+PYTHONPATH=src pytest -v
 
 # 运行单个测试文件
-PYTHONPATH=src python3 -m pytest tests/test_database.py -v
+PYTHONPATH=src pytest tests/test_database.py -v
 
 # 使用 Mock 模式运行 API 测试
-CANARY_MOCK=1 PYTHONPATH=src python3 -m pytest tests/test_api.py -v
+CANARY_MOCK=1 PYTHONPATH=src pytest tests/test_api.py -v
+
+# 前端单元测试
+npm --prefix frontend run test
+
+# 前端生产构建
+npm --prefix frontend run build
+
+# E2E 测试需先启动 Mock 后端
+PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+npm --prefix frontend run test:e2e
 ```
+
+### 同步 OpenAPI 类型
+
+修改了 `src/canary/schemas.py` 或任何 API 路由的 `response_model` 后，请重新生成前端 TS 类型：
+
+```bash
+npm --prefix frontend run generate:api
+```
+
+该命令会：
+
+1. 调用 `scripts/export_openapi.py` 导出最新 OpenAPI schema 到 `frontend/src/api/openapi.json`
+2. 通过 `openapi-typescript` 生成 `frontend/src/api/schema.ts`
+
+PR 提交时请把更新后的 `openapi.json` 和 `schema.ts` 一并提交。
 
 ### 代码规范
 
@@ -85,23 +112,50 @@ source .venv/bin/activate
 # 3. Install dependencies
 pip install -e .
 pip install pytest
+npm --prefix frontend install
 
 # 4. Verify installation
-PYTHONPATH=src python3 -m pytest tests/ -v
+npm --prefix frontend run test
+PYTHONPATH=src pytest -v
 ```
 
 ### Running Tests
 
 ```bash
 # Run all tests
-PYTHONPATH=src python3 -m pytest tests/ -v
+PYTHONPATH=src pytest -v
 
 # Run a single test file
-PYTHONPATH=src python3 -m pytest tests/test_database.py -v
+PYTHONPATH=src pytest tests/test_database.py -v
 
 # Run API tests with Mock mode
-CANARY_MOCK=1 PYTHONPATH=src python3 -m pytest tests/test_api.py -v
+CANARY_MOCK=1 PYTHONPATH=src pytest tests/test_api.py -v
+
+# Frontend unit tests
+npm --prefix frontend run test
+
+# Frontend production build
+npm --prefix frontend run build
+
+# E2E tests need the Mock backend running first
+PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+npm --prefix frontend run test:e2e
 ```
+
+### Sync OpenAPI Types
+
+After editing `src/canary/schemas.py` or any route's `response_model`, regenerate the frontend TS types:
+
+```bash
+npm --prefix frontend run generate:api
+```
+
+This command:
+
+1. Calls `scripts/export_openapi.py` to dump the latest OpenAPI schema to `frontend/src/api/openapi.json`.
+2. Runs `openapi-typescript` to regenerate `frontend/src/api/schema.ts`.
+
+Please commit the refreshed `openapi.json` and `schema.ts` together with your PR.
 
 ### Code Style
 

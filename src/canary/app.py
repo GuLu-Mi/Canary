@@ -8,14 +8,29 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 
 from .adapters.base import AdapterError
-from .presentation import STATUS_LABELS
 from .runtime import Runtime, build_runtime
-from .schemas import CollectorNodeHeartbeat, DashboardState, SessionCreateRequest, SharedSessionUploadRequest
+from .schemas import (
+    AppInfo,
+    CollectorNodeHeartbeat,
+    CollectorOkResponse,
+    CollectorReportResponse,
+    CompareSessionResponse,
+    DashboardState,
+    DeleteSessionResponse,
+    DeviceInfo,
+    HealthResponse,
+    SessionCreateRequest,
+    SessionDetailResponse,
+    SessionHeartbeatResponse,
+    SessionIdResponse,
+    SessionSummary,
+    SharedSessionUploadRequest,
+    TunnelStartResponse,
+)
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -23,9 +38,11 @@ logger = logging.getLogger(__name__)
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or Settings.from_env()
-    templates_dir = Path(__file__).resolve().parent / "templates"
-    static_dir = Path(__file__).resolve().parent / "static"
-    templates = Jinja2Templates(directory=str(templates_dir))
+    package_dir = Path(__file__).resolve().parent
+    static_dir = package_dir / "static"
+    web_dir = package_dir / "web"
+    web_assets_dir = web_dir / "assets"
+    web_index = web_dir / "index.html"
     runtime = build_runtime(app_settings)
 
     @asynccontextmanager
@@ -40,13 +57,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await runtime.sync_service.stop()
 
     app = FastAPI(title=app_settings.app_name, lifespan=lifespan)
-    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    if static_dir.exists():
+        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    if web_assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(web_assets_dir)), name="assets")
 
     # ------ 可选的 API Token 认证中间件 ------
     # 设置环境变量 CANARY_API_TOKEN 后启用。
     # 跳过: 静态文件、HTML 页面（/、/reports）、健康检查（/api/health）、WebSocket。
-    _API_TOKEN_SKIP_PREFIXES = ("/static", "/docs", "/openapi.json")
-    _API_TOKEN_SKIP_PATHS = {"/", "/api/health"}
+    _API_TOKEN_SKIP_PREFIXES = ("/assets", "/static", "/docs", "/openapi.json")
+    _API_TOKEN_SKIP_PATHS = {"/", "/api/health", "/api/bootstrap"}
 
     @app.middleware("http")
     async def optional_api_token_auth(request: Request, call_next):
@@ -77,11 +97,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if expected and not hmac.compare_digest(x_agent_token or "", expected):
             raise HTTPException(status_code=403, detail="invalid agent token")
 
-    @app.get("/", response_class=HTMLResponse)
-    async def index(request: Request):
+    def spa_index_response() -> HTMLResponse | FileResponse:
+        if web_index.exists():
+            return FileResponse(str(web_index))
+        return HTMLResponse(
+            "<!doctype html><title>Canary</title><h1>Frontend assets are missing</h1>"
+            "<p>Run npm --prefix frontend run build before starting the packaged app.</p>",
+            status_code=503,
+        )
+
+    async def dashboard_state(request: Request) -> DashboardState:
         rt_instance = rt(request)
         tunneld_running = await rt_instance.sessions.tunneld_running() if app_settings.collection_enabled else False
-        state = DashboardState(
+        return DashboardState(
             app_name=app_settings.app_name,
             role=app_settings.role,
             node_id=app_settings.node_id,
@@ -93,10 +121,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             default_metrics=list(app_settings.default_metrics),
             session_heartbeat_interval_sec=app_settings.session_heartbeat_interval_sec,
         )
-        return templates.TemplateResponse(request, "index.html", {
-            "state": state.model_dump(),
-        })
 
+    @app.get("/", response_class=HTMLResponse, include_in_schema=False)
+    async def index_page():
+        return spa_index_response()
+
+    @app.get("/api/bootstrap", response_model=DashboardState)
+    async def bootstrap(request: Request) -> DashboardState:
+        return await dashboard_state(request)
 
     @app.get("/reports/{session_id}", response_class=HTMLResponse)
     async def report_page(request: Request, session_id: str):
@@ -111,21 +143,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.get("/reports", response_class=HTMLResponse)
-    async def reports_page(request: Request):
-        rt_instance = rt(request)
-        sessions = rt_instance.sessions.list_sessions(limit=None)
-        return templates.TemplateResponse(
-            request,
-            "reports_list.html",
-            {
-                "app_name": app_settings.app_name,
-                "sessions": sessions,
-                "status_labels": STATUS_LABELS,
-            },
-        )
+    @app.get("/reports", response_class=HTMLResponse, include_in_schema=False)
+    async def reports_page():
+        return spa_index_response()
 
-    @app.get("/api/health")
+    @app.get("/api/health", response_model=HealthResponse)
     async def health(request: Request):
         runtime = rt(request)
         return {
@@ -137,12 +159,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "collection_enabled": app_settings.collection_enabled,
         }
 
-    @app.get("/api/nodes")
+    @app.get("/api/nodes", response_model=list[CollectorNodeHeartbeat])
     async def list_nodes(request: Request):
         runtime = rt(request)
         return runtime.db.list_collector_nodes()
 
-    @app.get("/api/devices")
+    @app.get("/api/devices", response_model=list[DeviceInfo])
     async def list_devices(request: Request):
         runtime = rt(request)
         try:
@@ -151,7 +173,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return [device.model_dump() for device in devices]
 
-    @app.get("/api/devices/{udid}/apps")
+    @app.get("/api/devices/{udid}/apps", response_model=list[AppInfo])
     async def list_apps(request: Request, udid: str):
         runtime = rt(request)
         try:
@@ -159,7 +181,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (RuntimeError, AdapterError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/tunnels/start")
+    @app.post("/api/tunnels/start", response_model=TunnelStartResponse)
     async def start_tunneld(request: Request):
         runtime = rt(request)
         try:
@@ -168,12 +190,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (RuntimeError, AdapterError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get("/api/sessions")
+    @app.get("/api/sessions", response_model=list[SessionSummary])
     async def list_sessions(request: Request, limit: int | None = 100):
         runtime = rt(request)
         return runtime.sessions.list_sessions(limit=limit)
 
-    @app.post("/api/sessions")
+    @app.get("/api/reports/sessions", response_model=list[SessionSummary])
+    async def list_report_sessions(request: Request):
+        runtime = rt(request)
+        return runtime.sessions.list_sessions(limit=None)
+
+    @app.post("/api/sessions", response_model=SessionSummary)
     async def start_session(request: Request, payload: SessionCreateRequest):
         runtime = rt(request)
         try:
@@ -181,7 +208,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except (RuntimeError, AdapterError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get("/api/sessions/{session_id}")
+    @app.get("/api/sessions/{session_id}", response_model=SessionDetailResponse)
     async def session_detail(request: Request, session_id: str):
         runtime = rt(request)
         try:
@@ -189,7 +216,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.post("/api/sessions/{session_id}/stop")
+    @app.post("/api/sessions/{session_id}/stop", response_model=SessionSummary | SessionIdResponse)
     async def stop_session(request: Request, session_id: str):
         runtime = rt(request)
         try:
@@ -197,7 +224,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.post("/api/sessions/{session_id}/heartbeat")
+    @app.post("/api/sessions/{session_id}/heartbeat", response_model=SessionHeartbeatResponse)
     async def session_heartbeat(request: Request, session_id: str):
         runtime = rt(request)
         try:
@@ -205,7 +232,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.delete("/api/sessions/{session_id}")
+    @app.delete("/api/sessions/{session_id}", response_model=DeleteSessionResponse)
     async def delete_session(request: Request, session_id: str):
         runtime = rt(request)
         try:
@@ -213,7 +240,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.get("/api/compare")
+    @app.get("/api/compare", response_model=CompareSessionResponse)
     async def compare(request: Request, left: str, right: str):
         runtime = rt(request)
         try:
@@ -221,7 +248,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/collector/heartbeat")
+    @app.post("/api/collector/heartbeat", response_model=CollectorOkResponse)
     async def collector_heartbeat(
         request: Request,
         payload: CollectorNodeHeartbeat,
@@ -232,7 +259,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         runtime.db.upsert_collector_node(payload.model_dump())
         return {"ok": True}
 
-    @app.post("/api/collector/reports")
+    @app.post("/api/collector/reports", response_model=CollectorReportResponse)
     async def collector_reports(
         request: Request,
         payload: SharedSessionUploadRequest,
@@ -245,6 +272,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         report_path.write_text(payload.report_html, encoding="utf-8")
         runtime.db.import_shared_session(payload.model_dump(), str(report_path))
         return {"ok": True, "session_id": payload.session.id}
+
+    @app.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
+    async def spa_fallback(full_path: str):
+        if full_path.startswith(("api/", "ws/", "assets/", "static/")):
+            raise HTTPException(status_code=404, detail="not found")
+        return spa_index_response()
 
     @app.websocket("/ws/sessions/{session_id}")
     async def session_socket(websocket: WebSocket, session_id: str):
