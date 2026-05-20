@@ -52,6 +52,21 @@ PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile st
 npm --prefix frontend run test:e2e
 ```
 
+### 同步 OpenAPI 类型
+
+修改了 `src/canary/schemas.py` 或任何 API 路由的 `response_model` 后，请重新生成前端 TS 类型：
+
+```bash
+npm --prefix frontend run generate:api
+```
+
+该命令会：
+
+1. 调用 `scripts/export_openapi.py` 导出最新 OpenAPI schema 到 `frontend/src/api/openapi.json`
+2. 通过 `openapi-typescript` 生成 `frontend/src/api/schema.ts`
+
+PR 提交时请把更新后的 `openapi.json` 和 `schema.ts` 一并提交。
+
 ### 代码规范
 
 - Python 代码遵循 PEP 8
@@ -126,6 +141,21 @@ npm --prefix frontend run build
 PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
 npm --prefix frontend run test:e2e
 ```
+
+### Sync OpenAPI Types
+
+After editing `src/canary/schemas.py` or any route's `response_model`, regenerate the frontend TS types:
+
+```bash
+npm --prefix frontend run generate:api
+```
+
+This command:
+
+1. Calls `scripts/export_openapi.py` to dump the latest OpenAPI schema to `frontend/src/api/openapi.json`.
+2. Runs `openapi-typescript` to regenerate `frontend/src/api/schema.ts`.
+
+Please commit the refreshed `openapi.json` and `schema.ts` together with your PR.
 
 ### Code Style
 

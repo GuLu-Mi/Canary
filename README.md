@@ -27,10 +27,12 @@
 
 ### 技术栈
 
-- **后端**: Python 3.11+ / FastAPI / uvicorn / WebSocket
-- **前端**: React / TypeScript / Vite
+- **后端**: Python 3.11+ / FastAPI / uvicorn / WebSocket / Pydantic v2
+- **前端**: React 19 / TypeScript 5 / Vite 5 / React Router 7 / TanStack Query 5 / openapi-fetch
+- **类型契约**: 后端 OpenAPI → 通过 `openapi-typescript` 自动生成 `frontend/src/api/schema.ts`，前后端共享类型
 - **数据库**: SQLite（WAL 模式）
 - **设备交互**: pymobiledevice3 CLI
+- **测试**: pytest（后端单元/集成）/ Vitest（前端单元）/ Playwright（前端 E2E）
 
 ### 架构
 
@@ -90,17 +92,41 @@ CANARY_MOCK=1 canary --profile standalone
 
 > **注意**：如果设备系统为 iOS 17+，启动前还需先开启 Tunnel 服务，详见 [iOS 17+ Tunnel 说明](#ios-17-tunnel-说明)。
 
+### 前端架构
+
+项目前端是独立的 React + Vite 工程，但**最终运行时只有一个 FastAPI 进程**：
+
+- **开发态**：`frontend/` 下的 Vite dev server（默认 `http://127.0.0.1:5173`）+ 独立运行的 FastAPI（默认 `http://127.0.0.1:8000`），Vite 把 `/api`、`/ws` 反向代理到后端
+- **生产态**：`npm --prefix frontend run build` 将 SPA 产物写入 `src/canary/web/`（`index.html` + `assets/`）。FastAPI 启动后：
+  - `/assets/*` 由 `StaticFiles` 挂载到 `web/assets/`
+  - `/`、`/reports`、以及未匹配 API/WS 的路径返回 `web/index.html`（SPA fallback）
+  - `/reports/{session_id}` 仍由 Python 渲染**自包含 HTML 报告**（离线可看，分布式上传也复用同一渲染逻辑）
+- **类型契约**：后端在 `scripts/export_openapi.py` 中导出 OpenAPI schema；前端 `npm run generate:api` 会生成 `src/api/schema.ts`，配合 `openapi-fetch` 形成端到端类型化的 API 客户端
+- **关键后端端点**：
+  - `GET /api/bootstrap` — 替代旧 Jinja 模板里的 `window.__APP_STATE__`，前端启动时一次拉取
+  - `GET /api/reports/sessions` — `/reports` 页所用，返回所有历史会话（不像 `/api/sessions` 默认截取最近 100 条）
+
 ### 前端开发
 
 ```bash
+# 终端 1：以 Mock 模式启动后端
 PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+
+# 终端 2：启动前端 dev server
 npm --prefix frontend install
 npm --prefix frontend run dev
 ```
 
 打开 `http://127.0.0.1:5173`。
 
+> 修改了 `src/canary/schemas.py` 或 API 路由的响应模型后，请重新生成 TS 类型：
+> ```bash
+> npm --prefix frontend run generate:api
+> ```
+
 ### 打包前端进 Python 包
+
+构建产物落到 `src/canary/web/`，`pyproject.toml` 已将其声明为 package data，因此 `pip install` 后即可单进程运行：
 
 ```bash
 npm --prefix frontend run build
@@ -238,9 +264,18 @@ CANARY_API_TOKEN=your-secret-token
 ### 运行测试
 
 ```bash
-npm --prefix frontend run test
-npm --prefix frontend run build
+# 后端单元 / 集成测试
 PYTHONPATH=src pytest -v
+
+# 前端单元测试 (Vitest)
+npm --prefix frontend run test
+
+# 前端生产构建（CI 推荐顺序）
+npm --prefix frontend run build
+
+# 前端 E2E (Playwright)：需先在 8000 端口启动 Mock 后端
+PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+npm --prefix frontend run test:e2e
 ```
 
 ### 许可证
@@ -249,6 +284,7 @@ PYTHONPATH=src pytest -v
 
 ### 更多信息
 
+- [新手入门 / Getting Started](GETTING_STARTED.md)
 - [更新日志 / Changelog](CHANGELOG.md)
 - [贡献指南 / Contributing](CONTRIBUTING.md)
 
@@ -278,10 +314,12 @@ A real-time **iOS performance monitoring platform, native iOS 17+ support**.
 
 ### Tech Stack
 
-- **Backend**: Python 3.11+ / FastAPI / uvicorn / WebSocket
-- **Frontend**: React / TypeScript / Vite
+- **Backend**: Python 3.11+ / FastAPI / uvicorn / WebSocket / Pydantic v2
+- **Frontend**: React 19 / TypeScript 5 / Vite 5 / React Router 7 / TanStack Query 5 / openapi-fetch
+- **Type Contract**: Backend OpenAPI → `openapi-typescript` auto-generates `frontend/src/api/schema.ts`, shared by both sides
 - **Database**: SQLite (WAL mode)
 - **Device Interaction**: pymobiledevice3 CLI
+- **Testing**: pytest (backend) / Vitest (frontend unit) / Playwright (frontend E2E)
 
 ### Architecture
 
@@ -342,17 +380,41 @@ Open your browser at `http://127.0.0.1:8000`.
 
 > **Note**: For iOS 17+ devices, you must start the Tunnel service first. See [iOS 17+ Tunnel](#ios-17-tunnel).
 
+### Frontend Architecture
+
+The frontend is a standalone React + Vite project, but **the user-facing runtime is still a single FastAPI process**:
+
+- **Development**: The Vite dev server (default `http://127.0.0.1:5173`) runs alongside FastAPI (default `http://127.0.0.1:8000`). Vite proxies `/api` and `/ws` to the backend.
+- **Production**: `npm --prefix frontend run build` writes the SPA into `src/canary/web/` (`index.html` + `assets/`). FastAPI then:
+  - mounts `/assets/*` via `StaticFiles` from `web/assets/`;
+  - serves `/`, `/reports`, and any unmatched non-API path with `web/index.html` (SPA fallback);
+  - keeps `/reports/{session_id}` rendered by Python as a **self-contained HTML report** (offline-viewable, reused by the distributed upload flow).
+- **Type contract**: `scripts/export_openapi.py` dumps the OpenAPI schema. `npm run generate:api` regenerates `src/api/schema.ts`, which together with `openapi-fetch` gives the frontend an end-to-end typed API client.
+- **Key endpoints introduced by the migration**:
+  - `GET /api/bootstrap` — replaces the old `window.__APP_STATE__` Jinja injection; fetched once at app startup.
+  - `GET /api/reports/sessions` — used by `/reports`, returns the full session history (unlike `/api/sessions`, which defaults to the latest 100).
+
 ### Frontend Development
 
 ```bash
+# Terminal 1: start the backend in mock mode
 PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+
+# Terminal 2: start the Vite dev server
 npm --prefix frontend install
 npm --prefix frontend run dev
 ```
 
 Open `http://127.0.0.1:5173`.
 
+> After editing `src/canary/schemas.py` or any API route's `response_model`, regenerate the TS types:
+> ```bash
+> npm --prefix frontend run generate:api
+> ```
+
 ### Build Frontend Into The Python Package
+
+Build output lands in `src/canary/web/`, which is already declared as package data in `pyproject.toml`. A `pip install` is therefore enough to ship the SPA inside the wheel:
 
 ```bash
 npm --prefix frontend run build
@@ -488,9 +550,18 @@ Recommended steps:
 ### Running Tests
 
 ```bash
-npm --prefix frontend run test
-npm --prefix frontend run build
+# Backend unit / integration tests
 PYTHONPATH=src pytest -v
+
+# Frontend unit tests (Vitest)
+npm --prefix frontend run test
+
+# Frontend production build (recommended order in CI)
+npm --prefix frontend run build
+
+# Frontend E2E (Playwright): start the mock backend on port 8000 first
+PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+npm --prefix frontend run test:e2e
 ```
 
 ### License
@@ -499,5 +570,6 @@ This project is licensed under [GPL-3.0](LICENSE).
 
 ### More Info
 
+- [Getting Started](GETTING_STARTED.md)
 - [Changelog](CHANGELOG.md)
 - [Contributing Guide](CONTRIBUTING.md)

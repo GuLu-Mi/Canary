@@ -47,6 +47,9 @@ frontend/.vite/
 frontend/test-results/
 frontend/playwright-report/
 
+# Internal docs (design notes, migration plans, baseline screenshots — kept local only)
+docs/
+
 # Local agent/tooling state
 .opencode/
 
