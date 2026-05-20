@@ -5,6 +5,14 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### 变更 / Changed
+
+- 将 Web 控制台从 Jinja + 静态 JavaScript/CSS 迁移为 React + TypeScript + Vite，并继续由 FastAPI 作为唯一用户运行时服务打包后的 SPA。
+- `/` 与 `/reports` 改为 React 路由；`/reports/{session_id}` 保持 Python 自包含报告渲染。
+- 新增前端 OpenAPI 类型生成、Vitest 单元测试、Playwright E2E 覆盖和前端开发/打包文档。
+
 ## [0.1.0] - 2026-04-10
 
 ### 新增 / Added

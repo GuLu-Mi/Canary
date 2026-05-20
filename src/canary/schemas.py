@@ -131,6 +131,58 @@ class DashboardState(BaseModel):
     session_heartbeat_interval_sec: int
 
 
+class HealthResponse(BaseModel):
+    ok: bool
+    role: str
+    node_id: str
+    adapter_mode: str
+    tunneld_running: bool
+    collection_enabled: bool
+
+
+class TunnelStartResponse(BaseModel):
+    started: bool
+
+
+class DeleteSessionResponse(BaseModel):
+    id: str
+    deleted: bool
+
+
+class SessionIdResponse(BaseModel):
+    id: str
+
+
+class SessionHeartbeatResponse(BaseModel):
+    id: str
+    status: str
+    live: bool
+
+
+class CollectorOkResponse(BaseModel):
+    ok: bool
+
+
+class CollectorReportResponse(BaseModel):
+    ok: bool
+    session_id: str
+
+
+class SessionDetailResponse(BaseModel):
+    session: SessionSummary
+    live: bool
+    summary: dict[str, Any] = Field(default_factory=dict)
+    metrics: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    logs: list[dict[str, Any]] = Field(default_factory=list)
+    alerts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class CompareSessionResponse(BaseModel):
+    left: SessionSummary | None = None
+    right: SessionSummary | None = None
+    diff: dict[str, dict[str, float | None]] = Field(default_factory=dict)
+
+
 class CollectorNodeHeartbeat(BaseModel):
     node_id: str
     node_name: str

@@ -70,16 +70,20 @@ class ApiTests(unittest.TestCase):
 
                 index_page = client.get("/")
                 self.assertEqual(index_page.status_code, 200)
+                self.assertIn('<div id="root"', index_page.text)
                 self.assertNotIn("截图", index_page.text)
                 self.assertNotIn("拉取 Crash", index_page.text)
                 self.assertNotIn("工件", index_page.text)
 
                 reports_page = client.get("/reports")
                 self.assertEqual(reports_page.status_code, 200)
-                self.assertIn(created["session_name"], reports_page.text)
-                self.assertIn(f'/reports/{created["id"]}', reports_page.text)
-                self.assertIn("查看详情", reports_page.text)
-                self.assertIn("删除", reports_page.text)
+                self.assertIn('<div id="root"', reports_page.text)
+
+                sessions = client.get("/api/sessions").json()
+                self.assertIn(created["session_name"], [session["session_name"] for session in sessions])
+
+                report_sessions = client.get("/api/reports/sessions").json()
+                self.assertIn(created["session_name"], [session["session_name"] for session in report_sessions])
 
     def test_delete_session_removes_report_entries(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -379,7 +383,11 @@ class ApiTests(unittest.TestCase):
 
                     reports_page = client.get("/reports")
                     self.assertEqual(reports_page.status_code, 200)
-                    self.assertIn("Mac mini A", reports_page.text)
+                    self.assertIn('<div id="root"', reports_page.text)
+
+                    report_sessions = client.get("/api/reports/sessions")
+                    self.assertEqual(report_sessions.status_code, 200)
+                    self.assertIn("Mac mini A", [session["node_name"] for session in report_sessions.json()])
         finally:
             for key, value in original.items():
                 if value is None:

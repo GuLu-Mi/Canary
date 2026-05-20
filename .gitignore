@@ -39,7 +39,13 @@ htmlcov/
 coverage.xml
 
 # Reports output
-reports/
+/reports/
+
+# Frontend
+frontend/node_modules/
+frontend/.vite/
+frontend/test-results/
+frontend/playwright-report/
 
 # Local agent/tooling state
 .opencode/
@@ -47,4 +53,5 @@ reports/
 # Environment
 .env
 .env.*
+!frontend/.env.development
 !.env.*.example

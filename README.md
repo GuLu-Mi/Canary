@@ -28,7 +28,7 @@
 ### 技术栈
 
 - **后端**: Python 3.11+ / FastAPI / uvicorn / WebSocket
-- **前端**: 原生 JavaScript / Jinja2 模板
+- **前端**: React / TypeScript / Vite
 - **数据库**: SQLite（WAL 模式）
 - **设备交互**: pymobiledevice3 CLI
 
@@ -89,6 +89,23 @@ CANARY_MOCK=1 canary --profile standalone
 打开浏览器访问 `http://127.0.0.1:8000`。
 
 > **注意**：如果设备系统为 iOS 17+，启动前还需先开启 Tunnel 服务，详见 [iOS 17+ Tunnel 说明](#ios-17-tunnel-说明)。
+
+### 前端开发
+
+```bash
+PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
+
+打开 `http://127.0.0.1:5173`。
+
+### 打包前端进 Python 包
+
+```bash
+npm --prefix frontend run build
+PYTHONPATH=src CANARY_MOCK=1 python3 -m canary.app --profile standalone
+```
 
 ### 配置管理
 
@@ -221,7 +238,9 @@ CANARY_API_TOKEN=your-secret-token
 ### 运行测试
 
 ```bash
-PYTHONPATH=src python3 -m pytest tests/ -v
+npm --prefix frontend run test
+npm --prefix frontend run build
+PYTHONPATH=src pytest -v
 ```
 
 ### 许可证
@@ -260,7 +279,7 @@ A real-time **iOS performance monitoring platform, native iOS 17+ support**.
 ### Tech Stack
 
 - **Backend**: Python 3.11+ / FastAPI / uvicorn / WebSocket
-- **Frontend**: Vanilla JavaScript / Jinja2 templates
+- **Frontend**: React / TypeScript / Vite
 - **Database**: SQLite (WAL mode)
 - **Device Interaction**: pymobiledevice3 CLI
 
@@ -322,6 +341,23 @@ CANARY_MOCK=1 canary --profile standalone
 Open your browser at `http://127.0.0.1:8000`.
 
 > **Note**: For iOS 17+ devices, you must start the Tunnel service first. See [iOS 17+ Tunnel](#ios-17-tunnel).
+
+### Frontend Development
+
+```bash
+PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
+
+Open `http://127.0.0.1:5173`.
+
+### Build Frontend Into The Python Package
+
+```bash
+npm --prefix frontend run build
+PYTHONPATH=src CANARY_MOCK=1 python3 -m canary.app --profile standalone
+```
 
 ### Configuration
 
@@ -452,7 +488,9 @@ Recommended steps:
 ### Running Tests
 
 ```bash
-PYTHONPATH=src python3 -m pytest tests/ -v
+npm --prefix frontend run test
+npm --prefix frontend run build
+PYTHONPATH=src pytest -v
 ```
 
 ### License
