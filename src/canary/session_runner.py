@@ -98,6 +98,8 @@ class SessionRunner:
     _streams_shutdown: bool = False
     _process_stream_generation: int = 0
     _process_stream_restart_attempts: dict[str, int] = field(default_factory=dict)
+    _process_stream_has_progress: dict[str, bool] = field(default_factory=dict)
+    _process_stream_waiting_recovery: set[str] = field(default_factory=set)
     _app_energy_total: float = 0.0
     _app_energy_bucket_key: str | None = None
     _app_energy_bucket_max: float = 0.0
@@ -276,6 +278,8 @@ class SessionRunner:
     async def _stop_process_bound_streams(self) -> None:
         self._process_stream_generation += 1
         self._process_stream_restart_attempts.clear()
+        self._process_stream_has_progress.clear()
+        self._process_stream_waiting_recovery.clear()
         tasks = list(self._process_tasks.values())
         handles = list(self._process_handles.values())
         for task in tasks:
@@ -335,6 +339,9 @@ class SessionRunner:
                     with contextlib.suppress(Exception):
                         proc.kill()
 
+            for stream_name in sorted(self._process_handles):
+                self.db.add_metric_stream_event(self.session_id, stream_name, "stopped")
+
             self._tasks.clear()
             self._process_tasks = {}
             self._handles.clear()
@@ -359,8 +366,18 @@ class SessionRunner:
             raise ValueError(f"Unknown process stream: {stream_name}")
         self._process_handles[stream_name] = handle
         self._process_tasks[stream_name] = task
+        self.db.add_metric_stream_event(
+            self.session_id,
+            stream_name,
+            "started",
+            {"generation": generation, "pid": self.pid},
+        )
 
     def _record_process_stream_progress(self, stream_name: str) -> None:
+        self._process_stream_has_progress[stream_name] = True
+        if stream_name in self._process_stream_waiting_recovery:
+            self.db.add_metric_stream_event(self.session_id, stream_name, "recovered")
+            self._process_stream_waiting_recovery.discard(stream_name)
         self._process_stream_restart_attempts[stream_name] = 0
 
     def _describe_stream_exit(self, handle: StreamHandle, error: Exception | None = None) -> str:
@@ -395,6 +412,15 @@ class SessionRunner:
             self.session_id,
             _status_event(self.session_id, "pid-lost", {"previous_pid": old_pid}),
         )
+        for stream_name in sorted(
+            set(self._process_handles) | set(self._process_stream_has_progress) | set(self._process_stream_waiting_recovery)
+        ):
+            self.db.add_metric_stream_event(
+                self.session_id,
+                stream_name,
+                "pid-lost",
+                {"previous_pid": old_pid, "message": msg},
+            )
         await self._stop_process_bound_streams()
 
     async def _handle_unexpected_process_stream_exit(
@@ -428,12 +454,33 @@ class SessionRunner:
         if details:
             message = f"{message}; {details}"
 
+        if self._process_stream_has_progress.get(stream_name) and stream_name not in self._process_stream_waiting_recovery:
+            self.db.add_metric_stream_event(
+                self.session_id,
+                stream_name,
+                "interrupted",
+                {"message": message},
+            )
+            self._process_stream_waiting_recovery.add(stream_name)
+
         if attempt > self.PROCESS_STREAM_RETRY_LIMIT or self.pid is None:
+            self.db.add_metric_stream_event(
+                self.session_id,
+                stream_name,
+                "failed",
+                {"attempt": attempt, "message": message},
+            )
             self.db.add_log(self.session_id, "platform", "WARNING", message)
             self.event_bus.publish(self.session_id, _log_event(self.session_id, "platform", message, "WARNING"))
             return
 
         retry_message = f"{message}; retrying ({attempt}/{self.PROCESS_STREAM_RETRY_LIMIT})"
+        self.db.add_metric_stream_event(
+            self.session_id,
+            stream_name,
+            "retrying",
+            {"attempt": attempt, "message": retry_message},
+        )
         self.db.add_log(self.session_id, "platform", "WARNING", retry_message)
         self.event_bus.publish(self.session_id, _log_event(self.session_id, "platform", retry_message, "WARNING"))
         await asyncio.sleep(min(0.4 * attempt, 1.5))

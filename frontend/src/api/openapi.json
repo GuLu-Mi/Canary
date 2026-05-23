@@ -440,6 +440,113 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "MetricCollectionState": {
+        "properties": {
+          "first_sample_ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Sample Ts"
+          },
+          "last_event_ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Event Ts"
+          },
+          "last_sample_ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sample Ts"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "stream_name": {
+            "title": "Stream Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "stream_name"
+        ],
+        "title": "MetricCollectionState",
+        "type": "object"
+      },
+      "MetricGap": {
+        "properties": {
+          "end_ts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Ts"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "start_ts": {
+            "title": "Start Ts",
+            "type": "string"
+          },
+          "stream_name": {
+            "title": "Stream Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_ts",
+          "stream_name",
+          "reason"
+        ],
+        "title": "MetricGap",
+        "type": "object"
+      },
       "SessionCreateRequest": {
         "properties": {
           "bundle_id": {
@@ -529,6 +636,23 @@
             "title": "Logs",
             "type": "array"
           },
+          "metric_gaps": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/MetricGap"
+              },
+              "type": "array"
+            },
+            "title": "Metric Gaps",
+            "type": "object"
+          },
+          "metric_states": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricCollectionState"
+            },
+            "title": "Metric States",
+            "type": "object"
+          },
           "metrics": {
             "additionalProperties": {
               "items": {
@@ -605,6 +729,23 @@
             },
             "title": "Logs",
             "type": "array"
+          },
+          "metric_gaps": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/MetricGap"
+              },
+              "type": "array"
+            },
+            "title": "Metric Gaps",
+            "type": "object"
+          },
+          "metric_states": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MetricCollectionState"
+            },
+            "title": "Metric States",
+            "type": "object"
           },
           "metrics": {
             "additionalProperties": {

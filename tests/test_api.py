@@ -356,6 +356,27 @@ class ApiTests(unittest.TestCase):
                                         {"ts": "2026-04-13T02:00:05+00:00", "value": 40.0, "unit": "%", "payload": {}},
                                     ]
                                 },
+                                "metric_gaps": {
+                                    "cpu_usage": [
+                                        {
+                                            "start_ts": "2026-04-13T02:00:02+00:00",
+                                            "end_ts": "2026-04-13T02:00:04+00:00",
+                                            "stream_name": "sysmon",
+                                            "reason": "stream-interrupted",
+                                            "message": None,
+                                        }
+                                    ]
+                                },
+                                "metric_states": {
+                                    "cpu_usage": {
+                                        "state": "finished",
+                                        "stream_name": "sysmon",
+                                        "first_sample_ts": "2026-04-13T02:00:00+00:00",
+                                        "last_sample_ts": "2026-04-13T02:00:05+00:00",
+                                        "last_event_ts": "2026-04-13T02:00:04+00:00",
+                                        "message": None,
+                                    }
+                                },
                                 "logs": [{"ts": "2026-04-13 10:00:01", "source": "platform", "level": "INFO", "message": "ok", "payload": {}}],
                                 "alerts": [],
                             },
@@ -376,6 +397,8 @@ class ApiTests(unittest.TestCase):
                     detail = client.get("/api/sessions/shared-session-1")
                     self.assertEqual(detail.status_code, 200)
                     self.assertIn("cpu_usage", detail.json()["summary"])
+                    self.assertEqual(detail.json()["metric_gaps"]["cpu_usage"][0]["reason"], "stream-interrupted")
+                    self.assertEqual(detail.json()["metric_states"]["cpu_usage"]["stream_name"], "sysmon")
 
                     report = client.get("/reports/shared-session-1")
                     self.assertEqual(report.status_code, 200)

@@ -37,6 +37,21 @@ class FailingThenWorkingSysmonStream(JsonlStreamHandle):
         }
 
 
+class EndingSysmonStream(JsonlStreamHandle):
+    def __init__(self, payloads: list[dict[str, Any]]) -> None:
+        self.payloads = payloads
+
+    async def iter_objects(self):
+        for payload in self.payloads:
+            yield payload
+
+    async def stop(self) -> None:
+        return
+
+    def describe_exit(self) -> dict[str, Any]:
+        return {"returncode": 0, "recent_output": ""}
+
+
 class NoopLineStream(LineStreamHandle):
     async def iter_lines(self):
         if False:
@@ -97,6 +112,27 @@ class FlakySysmonAdapter(BaseMobileAdapter):
 
     async def tunneld_running(self) -> bool:
         return True
+
+
+class RecoveringAfterProgressSysmonAdapter(FlakySysmonAdapter):
+    async def start_sysmon_stream(self, device: DeviceInfo, pid: int, interval_ms: int) -> JsonlStreamHandle:
+        self.sysmon_attempts += 1
+        payload = {
+            "pid": pid,
+            "cpuUsage": 12.5 * self.sysmon_attempts,
+            "physFootprint": 256 * 1024 * 1024,
+            "memResidentSize": 180 * 1024 * 1024,
+            "timestamp": utc_now().isoformat(),
+        }
+        if self.sysmon_attempts == 1:
+            return EndingSysmonStream([payload])
+        return FailingThenWorkingSysmonStream(payloads=[payload])
+
+
+class AlwaysFailingSysmonAdapter(FlakySysmonAdapter):
+    async def start_sysmon_stream(self, device: DeviceInfo, pid: int, interval_ms: int) -> JsonlStreamHandle:
+        self.sysmon_attempts += 1
+        return FailingThenWorkingSysmonStream(failure_output="sysmon attach never produced a sample")
 
 
 class SessionRunnerTests(unittest.TestCase):
@@ -207,12 +243,118 @@ class SessionRunnerTests(unittest.TestCase):
 
             summary = db.metric_summary(session["id"])
             logs = db.list_logs(session["id"])
+            stream_events = db.list_metric_stream_events(session["id"])
 
             self.assertGreater(adapter.sysmon_attempts, 1)
             self.assertIn("cpu_usage", summary)
             self.assertIn("phys_footprint_mb", summary)
             self.assertNotIn("virtual_size_mb", summary)
             self.assertTrue(any("retrying (1/3)" in log["message"] for log in logs))
+            self.assertIn("started", [event["event_type"] for event in stream_events])
+            self.assertIn("retrying", [event["event_type"] for event in stream_events])
+            self.assertNotIn("interrupted", [event["event_type"] for event in stream_events])
+
+    def test_sysmon_stream_interruption_after_progress_creates_gap_events(self):
+        asyncio.run(self._exercise_retry_gap_after_progress())
+
+    async def _exercise_retry_gap_after_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            settings = Settings.from_env(root)
+            db = Database(settings.db_path)
+            event_bus = EventBus()
+            reports = ReportRenderer(Path(__file__).resolve().parents[1] / "src" / "canary" / "templates")
+            device = DeviceInfo(udid="TEST-DEVICE", name="Gap Runner", product_version="18.0")
+            adapter = RecoveringAfterProgressSysmonAdapter(device)
+            payload = SessionCreateRequest(
+                device_udid=device.udid,
+                bundle_id="com.demo.superapp",
+                metrics=["cpu"],
+                duration_sec=1,
+            )
+            session = db.create_session(payload)
+            runner = SessionRunner(
+                session_id=session["id"],
+                request=payload,
+                device=device,
+                settings=settings,
+                db=db,
+                adapter=adapter,
+                event_bus=event_bus,
+                reports=reports,
+            )
+            manager = SessionManager(
+                settings=settings,
+                db=db,
+                adapter=adapter,
+                event_bus=event_bus,
+                reports=reports,
+            )
+
+            task = asyncio.create_task(runner.run())
+            await asyncio.wait_for(runner.finished_event.wait(), timeout=5)
+            await task
+
+            detail = manager.get_session_detail(session["id"])
+            event_types = [event["event_type"] for event in db.list_metric_stream_events(session["id"])]
+
+            self.assertGreaterEqual(adapter.sysmon_attempts, 2)
+            self.assertIn("interrupted", event_types)
+            self.assertIn("recovered", event_types)
+            self.assertEqual(detail["summary"]["cpu_usage"]["count"], 2)
+            self.assertEqual(detail["metric_gaps"]["cpu_usage"][0]["reason"], "stream-interrupted")
+            self.assertIsNotNone(detail["metric_gaps"]["cpu_usage"][0]["end_ts"])
+
+    def test_sysmon_retry_exhaustion_before_first_sample_records_failed_state(self):
+        asyncio.run(self._exercise_failed_retry_before_first_sample())
+
+    async def _exercise_failed_retry_before_first_sample(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            settings = Settings.from_env(root)
+            db = Database(settings.db_path)
+            event_bus = EventBus()
+            reports = ReportRenderer(Path(__file__).resolve().parents[1] / "src" / "canary" / "templates")
+            device = DeviceInfo(udid="TEST-DEVICE", name="Failed Runner", product_version="18.0")
+            adapter = AlwaysFailingSysmonAdapter(device)
+            payload = SessionCreateRequest(
+                device_udid=device.udid,
+                bundle_id="com.demo.superapp",
+                metrics=["cpu"],
+                duration_sec=1,
+            )
+            session = db.create_session(payload)
+            runner = SessionRunner(
+                session_id=session["id"],
+                request=payload,
+                device=device,
+                settings=settings,
+                db=db,
+                adapter=adapter,
+                event_bus=event_bus,
+                reports=reports,
+            )
+            runner.PROCESS_STREAM_RETRY_LIMIT = 1
+            manager = SessionManager(
+                settings=settings,
+                db=db,
+                adapter=adapter,
+                event_bus=event_bus,
+                reports=reports,
+            )
+
+            task = asyncio.create_task(runner.run())
+            await asyncio.wait_for(runner.finished_event.wait(), timeout=5)
+            await task
+
+            detail = manager.get_session_detail(session["id"])
+            event_types = [event["event_type"] for event in db.list_metric_stream_events(session["id"])]
+
+            self.assertIn("failed", event_types)
+            self.assertNotIn("interrupted", event_types)
+            self.assertNotIn("cpu_usage", detail["metrics"])
+            self.assertEqual(detail["metric_states"]["cpu_usage"]["state"], "failed")
+            self.assertEqual(detail["metric_gaps"]["cpu_usage"], [])
 
     def test_session_detail_and_compare_hide_virtual_memory_metric(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -265,7 +407,133 @@ class SessionRunnerTests(unittest.TestCase):
             self.assertIn("phys_footprint_mb", comparison["diff"])
             self.assertNotIn("virtual_size_mb", comparison["diff"])
 
-    def test_report_chart_pads_leading_gap_with_zero(self):
+    def test_session_detail_keeps_full_cpu_history_for_long_sessions(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            settings = Settings.from_env(root)
+            db = Database(settings.db_path)
+            event_bus = EventBus()
+            reports = ReportRenderer(Path(__file__).resolve().parents[1] / "src" / "canary" / "templates")
+            device = DeviceInfo(
+                udid="TEST-DEVICE",
+                name="Long Series Device",
+                product_version="18.0",
+            )
+            manager = SessionManager(
+                settings=settings,
+                db=db,
+                adapter=FlakySysmonAdapter(device),
+                event_bus=event_bus,
+                reports=reports,
+            )
+            session = db.create_session(
+                SessionCreateRequest(
+                    device_udid=device.udid,
+                    bundle_id="com.demo.superapp",
+                    metrics=["cpu"],
+                )
+            )
+
+            for index in range(6_200):
+                db.add_metric(session["id"], "cpu_usage", "process", index / 100, "%", {})
+
+            detail = manager.get_session_detail(session["id"])
+
+            self.assertEqual(len(detail["metrics"]["cpu_usage"]), 6_200)
+            self.assertEqual(detail["metrics"]["cpu_usage"][0]["value"], 0.0)
+            self.assertEqual(detail["metrics"]["cpu_usage"][-1]["value"], 61.99)
+
+    def test_session_detail_derives_sysmon_retry_gap_from_stream_events(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            settings = Settings.from_env(root)
+            db = Database(settings.db_path)
+            event_bus = EventBus()
+            reports = ReportRenderer(Path(__file__).resolve().parents[1] / "src" / "canary" / "templates")
+            device = DeviceInfo(udid="TEST-DEVICE", name="Gap Device", product_version="18.0")
+            manager = SessionManager(
+                settings=settings,
+                db=db,
+                adapter=FlakySysmonAdapter(device),
+                event_bus=event_bus,
+                reports=reports,
+            )
+            session = db.create_session(
+                SessionCreateRequest(
+                    device_udid=device.udid,
+                    bundle_id="com.demo.superapp",
+                    metrics=["cpu", "memory"],
+                )
+            )
+            db.update_session_status(session["id"], status="running", started_at="2026-05-21T00:00:00+00:00")
+            db.add_metric(session["id"], "cpu_usage", "process", 0.0, "%", {})
+            db.add_metric_stream_event(session["id"], "sysmon", "started", ts="2026-05-21T00:00:01+00:00")
+            db.add_metric_stream_event(session["id"], "sysmon", "interrupted", ts="2026-05-21T00:00:03+00:00")
+            db.add_metric_stream_event(session["id"], "sysmon", "retrying", {"attempt": 1}, ts="2026-05-21T00:00:04+00:00")
+            db.add_metric_stream_event(session["id"], "sysmon", "started", ts="2026-05-21T00:00:05+00:00")
+            db.add_metric_stream_event(session["id"], "sysmon", "recovered", ts="2026-05-21T00:00:06+00:00")
+            db.add_metric(session["id"], "cpu_usage", "process", 25.0, "%", {})
+
+            detail = manager.get_session_detail(session["id"])
+
+            self.assertEqual(detail["summary"]["cpu_usage"]["min"], 0.0)
+            self.assertEqual(detail["metric_states"]["cpu_usage"]["state"], "collecting")
+            self.assertEqual(detail["metric_states"]["cpu_usage"]["stream_name"], "sysmon")
+            self.assertEqual(
+                detail["metric_gaps"]["cpu_usage"],
+                [
+                    {
+                        "start_ts": "2026-05-21T00:00:03+00:00",
+                        "end_ts": "2026-05-21T00:00:06+00:00",
+                        "stream_name": "sysmon",
+                        "reason": "stream-interrupted",
+                        "message": None,
+                    }
+                ],
+            )
+
+    def test_session_detail_reports_failed_waiting_sysmon_without_fake_metrics(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            settings = Settings.from_env(root)
+            db = Database(settings.db_path)
+            event_bus = EventBus()
+            reports = ReportRenderer(Path(__file__).resolve().parents[1] / "src" / "canary" / "templates")
+            device = DeviceInfo(udid="TEST-DEVICE", name="Failed Device", product_version="18.0")
+            manager = SessionManager(
+                settings=settings,
+                db=db,
+                adapter=FlakySysmonAdapter(device),
+                event_bus=event_bus,
+                reports=reports,
+            )
+            session = db.create_session(
+                SessionCreateRequest(
+                    device_udid=device.udid,
+                    bundle_id="com.demo.superapp",
+                    metrics=["cpu", "memory"],
+                )
+            )
+            db.update_session_status(session["id"], status="running", started_at="2026-05-21T00:00:00+00:00")
+            db.add_metric_stream_event(session["id"], "sysmon", "started", ts="2026-05-21T00:00:01+00:00")
+            db.add_metric_stream_event(session["id"], "sysmon", "retrying", {"attempt": 3}, ts="2026-05-21T00:00:02+00:00")
+            db.add_metric_stream_event(
+                session["id"],
+                "sysmon",
+                "failed",
+                {"message": "retry limit exceeded"},
+                ts="2026-05-21T00:00:03+00:00",
+            )
+
+            detail = manager.get_session_detail(session["id"])
+
+            self.assertNotIn("cpu_usage", detail["metrics"])
+            self.assertEqual(detail["metric_states"]["cpu_usage"]["state"], "failed")
+            self.assertIsNone(detail["metric_states"]["cpu_usage"]["first_sample_ts"])
+            self.assertEqual(detail["metric_states"]["cpu_usage"]["message"], "retry limit exceeded")
+            self.assertEqual(detail["metric_gaps"]["cpu_usage"], [])
+
+    def test_report_chart_does_not_pad_leading_gap_with_zero(self):
         reports = ReportRenderer(Path(__file__).resolve().parents[1] / "src" / "canary" / "templates")
 
         chart = reports._chart(
@@ -281,6 +549,43 @@ class SessionRunnerTests(unittest.TestCase):
         )
 
         self.assertTrue(chart["has_data"])
-        self.assertEqual(len(str(chart["polyline"]).split()), 4)
+        self.assertEqual(len(str(chart["polyline"]).split()), 2)
         self.assertEqual(chart["min_text"], "100MB")
         self.assertEqual(chart["max_text"], "200MB")
+
+    def test_report_payload_keeps_full_history_and_gap_metadata_inline(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            settings = Settings.from_env(root)
+            db = Database(settings.db_path)
+            reports = ReportRenderer(Path(__file__).resolve().parents[1] / "src" / "canary" / "templates")
+            session = db.create_session(
+                SessionCreateRequest(
+                    device_udid="TEST-DEVICE",
+                    bundle_id="com.demo.superapp",
+                    metrics=["cpu"],
+                )
+            )
+            db.update_session_status(
+                session["id"],
+                status="finished",
+                started_at="2026-05-21T00:00:00+00:00",
+                ended_at="2026-05-21T02:00:00+00:00",
+            )
+            for index in range(6_200):
+                db.add_metric(session["id"], "cpu_usage", "process", index / 100, "%", {})
+            db.add_metric_stream_event(session["id"], "sysmon", "started", ts="2026-05-21T00:00:01+00:00")
+            db.add_metric_stream_event(session["id"], "sysmon", "interrupted", ts="2026-05-21T00:20:00+00:00")
+            db.add_metric_stream_event(session["id"], "sysmon", "recovered", ts="2026-05-21T00:21:00+00:00")
+
+            context = reports.build_session_report_context(db, session["id"])
+            html = reports.render_session_report_html(db, session["id"])
+            cpu_item = next(item for item in context["report_metrics"] if item["metric_name"] == "cpu_usage")
+
+            self.assertEqual(len(cpu_item["chart_payload"]["points"]), 6_200)
+            self.assertEqual(cpu_item["chart_payload"]["points"][0]["value"], 0.0)
+            self.assertEqual(cpu_item["chart_payload"]["gaps"][0]["reason"], "stream-interrupted")
+            self.assertIn("echarts.init", html)
+            self.assertIn('"points": [{"ts":', html)
+            self.assertNotIn('<script src="https://', html)
+            self.assertNotIn('<script src="http://', html)

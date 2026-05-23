@@ -21,7 +21,7 @@ describe("session event reducer", () => {
     expect(detail.session.pid).toBeNull();
   });
 
-  it("keeps only latest 5000 non-energy points", () => {
+  it("keeps full live history for non-energy points", () => {
     let detail = sessionDetailFixture;
     for (let index = 0; index < 5002; index += 1) {
       detail = applySessionEvent(detail, {
@@ -33,8 +33,8 @@ describe("session event reducer", () => {
         payload: {},
       });
     }
-    expect(detail.metrics.cpu_usage.length).toBe(5000);
-    expect(detail.metrics.cpu_usage[0].value).toBe(2);
+    expect(detail.metrics.cpu_usage.length).toBe(5004);
+    expect(detail.metrics.cpu_usage[0].value).toBe(10);
   });
 
   it("does not trim cumulative energy points", () => {

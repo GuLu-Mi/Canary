@@ -854,10 +854,12 @@ button:disabled:hover {
   flex-wrap: wrap;
 }
 
-.chart-card svg {
+.metric-echart {
   width: 100%;
-  height: 240px;
+  height: 280px;
   display: block;
+  border-radius: 8px;
+  background: #f7fbff;
 }
 
 .chart-card .title {
@@ -869,6 +871,12 @@ button:disabled:hover {
   color: var(--muted);
   font-size: 13px;
   text-align: right;
+}
+
+.chart-state-hint {
+  display: inline-block;
+  margin-right: 8px;
+  color: #91551d;
 }
 
 .split {
@@ -984,8 +992,8 @@ button:disabled:hover {
     padding: 14px;
   }
 
-  .chart-card svg {
-    height: 220px;
+  .metric-echart {
+    height: 250px;
   }
 
   .chart-meta {

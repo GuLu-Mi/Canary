@@ -96,6 +96,15 @@ class Database:
                     payload_json TEXT
                 );
 
+                CREATE TABLE IF NOT EXISTS metric_stream_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    ts TEXT NOT NULL,
+                    stream_name TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL DEFAULT '{}'
+                );
+
                 CREATE TABLE IF NOT EXISTS log_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     session_id TEXT NOT NULL,
@@ -135,6 +144,8 @@ class Database:
         self._ensure_column("sessions", "sample_count_cached", "INTEGER")
         self._ensure_column("sessions", "summary_json", "TEXT")
         self._ensure_column("sessions", "metrics_snapshot_json", "TEXT")
+        self._ensure_column("sessions", "metric_gaps_snapshot_json", "TEXT")
+        self._ensure_column("sessions", "metric_states_snapshot_json", "TEXT")
         self._ensure_column("sessions", "logs_snapshot_json", "TEXT")
         self._ensure_column("sessions", "alerts_snapshot_json", "TEXT")
         self._ensure_column("sessions", "shared_report_synced_at", "TEXT")
@@ -143,6 +154,7 @@ class Database:
             self._conn.executescript(
                 """
                 CREATE INDEX IF NOT EXISTS idx_metric_samples_session_id ON metric_samples(session_id);
+                CREATE INDEX IF NOT EXISTS idx_metric_stream_events_session_stream ON metric_stream_events(session_id, stream_name, id);
                 CREATE INDEX IF NOT EXISTS idx_log_events_session_id ON log_events(session_id);
                 CREATE INDEX IF NOT EXISTS idx_alert_events_session_id ON alert_events(session_id);
                 CREATE INDEX IF NOT EXISTS idx_artifacts_session_id ON artifacts(session_id);
@@ -515,9 +527,10 @@ class Database:
                     id, session_name, device_udid, bundle_id, pid, status,
                     metrics_json, thresholds_json, duration_sec, started_at, ended_at, error_message,
                     node_id, node_name, source_type, report_html_path, sample_count_cached,
-                    summary_json, metrics_snapshot_json, logs_snapshot_json, alerts_snapshot_json,
+                    summary_json, metrics_snapshot_json, metric_gaps_snapshot_json, metric_states_snapshot_json,
+                    logs_snapshot_json, alerts_snapshot_json,
                     shared_report_synced_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     session_name=excluded.session_name,
                     device_udid=excluded.device_udid,
@@ -537,6 +550,8 @@ class Database:
                     sample_count_cached=excluded.sample_count_cached,
                     summary_json=excluded.summary_json,
                     metrics_snapshot_json=excluded.metrics_snapshot_json,
+                    metric_gaps_snapshot_json=excluded.metric_gaps_snapshot_json,
+                    metric_states_snapshot_json=excluded.metric_states_snapshot_json,
                     logs_snapshot_json=excluded.logs_snapshot_json,
                     alerts_snapshot_json=excluded.alerts_snapshot_json,
                     shared_report_synced_at=excluded.shared_report_synced_at
@@ -561,6 +576,8 @@ class Database:
                     int(session.get("sample_count") or 0),
                     dumps_json(detail.get("summary") or {}),
                     dumps_json(detail.get("metrics") or {}),
+                    dumps_json(detail.get("metric_gaps") or {}),
+                    dumps_json(detail.get("metric_states") or {}),
                     dumps_json(detail.get("logs") or []),
                     dumps_json(detail.get("alerts") or []),
                     utc_now_iso(),
@@ -602,6 +619,25 @@ class Database:
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 (session_id, utc_now_iso(), source, level, message, dumps_json(payload or {})),
+            )
+            self._auto_flush()
+
+    def add_metric_stream_event(
+        self,
+        session_id: str,
+        stream_name: str,
+        event_type: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        ts: str | None = None,
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO metric_stream_events (session_id, ts, stream_name, event_type, payload_json)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (session_id, ts or utc_now_iso(), stream_name, event_type, dumps_json(payload or {})),
             )
             self._auto_flush()
 
@@ -691,6 +727,7 @@ class Database:
     def delete_session(self, session_id: str) -> bool:
         with self._lock:
             self._conn.execute("DELETE FROM metric_samples WHERE session_id=?", (session_id,))
+            self._conn.execute("DELETE FROM metric_stream_events WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM log_events WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM alert_events WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM artifacts WHERE session_id=?", (session_id,))
@@ -793,6 +830,47 @@ class Database:
             ).fetchone()
             return loads_json(snapshot["logs_snapshot_json"], []) if snapshot else []
 
+    def list_metric_stream_events(self, session_id: str) -> list[dict[str, Any]]:
+        self.flush()
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT id, session_id, ts, stream_name, event_type, payload_json
+                FROM metric_stream_events
+                WHERE session_id=?
+                ORDER BY id ASC
+                """,
+                (session_id,),
+            ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "session_id": row["session_id"],
+                "ts": row["ts"],
+                "stream_name": row["stream_name"],
+                "event_type": row["event_type"],
+                "payload": loads_json(row["payload_json"], {}),
+            }
+            for row in rows
+        ]
+
+    def metric_chart_snapshot(self, session_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT metric_gaps_snapshot_json, metric_states_snapshot_json
+                FROM sessions
+                WHERE id=?
+                """,
+                (session_id,),
+            ).fetchone()
+        if not row:
+            return {}, {}
+        return (
+            loads_json(row["metric_gaps_snapshot_json"], {}),
+            loads_json(row["metric_states_snapshot_json"], {}),
+        )
+
     def list_alerts(self, session_id: str) -> list[dict[str, Any]]:
         self.flush()
         with self._lock:
@@ -876,31 +954,42 @@ class Database:
             ).fetchone()
         return loads_json(snapshot["summary_json"], {}) if snapshot else {}
 
-    def metric_series(self, session_id: str, limit_per_metric: int = 5000, *, slim: bool = False) -> dict[str, list[dict[str, Any]]]:
+    def metric_series(self, session_id: str, limit_per_metric: int | None = None, *, slim: bool = False) -> dict[str, list[dict[str, Any]]]:
         self.flush()
         if slim:
             columns = "ts, metric_name, value"
         else:
             columns = "session_id, ts, metric_name, scope, value, unit, payload_json"
         with self._lock:
-            # 使用窗口函数在 SQL 层按 metric_name 分组截断，
-            # app_energy_impact 保留全部（累计耗电需要完整序列）。
-            rows = self._conn.execute(
-                f"""
-                SELECT {columns}
-                FROM (
-                    SELECT *,
-                           ROW_NUMBER() OVER (
-                               PARTITION BY metric_name ORDER BY id DESC
-                           ) AS rn
+            if limit_per_metric is None:
+                rows = self._conn.execute(
+                    f"""
+                    SELECT {columns}
                     FROM metric_samples
                     WHERE session_id=?
-                ) sub
-                WHERE metric_name = 'app_energy_impact' OR rn <= ?
-                ORDER BY metric_name, rn DESC
-                """,
-                (session_id, limit_per_metric),
-            ).fetchall()
+                    ORDER BY metric_name, id ASC
+                    """,
+                    (session_id,),
+                ).fetchall()
+            else:
+                # A limit is an explicit tail preview. Cumulative app energy keeps
+                # its full source series for callers that still request previews.
+                rows = self._conn.execute(
+                    f"""
+                    SELECT {columns}
+                    FROM (
+                        SELECT *,
+                               ROW_NUMBER() OVER (
+                                   PARTITION BY metric_name ORDER BY id DESC
+                               ) AS rn
+                        FROM metric_samples
+                        WHERE session_id=?
+                    ) sub
+                    WHERE metric_name = 'app_energy_impact' OR rn <= ?
+                    ORDER BY metric_name, rn DESC
+                    """,
+                    (session_id, limit_per_metric),
+                ).fetchall()
         if not rows:
             with self._lock:
                 snapshot = self._conn.execute(
@@ -933,13 +1022,20 @@ class Database:
                 )
         return grouped
 
-    _SNAPSHOT_COLUMNS = ("summary_json", "metrics_snapshot_json", "logs_snapshot_json", "alerts_snapshot_json")
+    _SNAPSHOT_COLUMNS = (
+        "summary_json",
+        "metrics_snapshot_json",
+        "metric_gaps_snapshot_json",
+        "metric_states_snapshot_json",
+        "logs_snapshot_json",
+        "alerts_snapshot_json",
+    )
 
     def has_session_snapshot(self, session_id: str) -> bool:
         with self._lock:
             row = self._conn.execute(
                 """
-                SELECT summary_json, metrics_snapshot_json, logs_snapshot_json, alerts_snapshot_json
+                SELECT summary_json, metrics_snapshot_json, metric_gaps_snapshot_json, metric_states_snapshot_json, logs_snapshot_json, alerts_snapshot_json
                 FROM sessions
                 WHERE id=?
                 """,
