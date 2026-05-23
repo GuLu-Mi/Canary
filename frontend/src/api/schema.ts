@@ -410,6 +410,34 @@ export interface components {
             /** Tunneld Running */
             tunneld_running: boolean;
         };
+        /** MetricCollectionState */
+        MetricCollectionState: {
+            /** First Sample Ts */
+            first_sample_ts?: string | null;
+            /** Last Event Ts */
+            last_event_ts?: string | null;
+            /** Last Sample Ts */
+            last_sample_ts?: string | null;
+            /** Message */
+            message?: string | null;
+            /** State */
+            state: string;
+            /** Stream Name */
+            stream_name: string;
+        };
+        /** MetricGap */
+        MetricGap: {
+            /** End Ts */
+            end_ts?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Reason */
+            reason: string;
+            /** Start Ts */
+            start_ts: string;
+            /** Stream Name */
+            stream_name: string;
+        };
         /** SessionCreateRequest */
         SessionCreateRequest: {
             /** Bundle Id */
@@ -435,6 +463,14 @@ export interface components {
             live: boolean;
             /** Logs */
             logs?: Record<string, never>[];
+            /** Metric Gaps */
+            metric_gaps?: {
+                [key: string]: components["schemas"]["MetricGap"][];
+            };
+            /** Metric States */
+            metric_states?: {
+                [key: string]: components["schemas"]["MetricCollectionState"];
+            };
             /** Metrics */
             metrics?: {
                 [key: string]: Record<string, never>[];
@@ -463,6 +499,14 @@ export interface components {
             alerts?: Record<string, never>[];
             /** Logs */
             logs?: Record<string, never>[];
+            /** Metric Gaps */
+            metric_gaps?: {
+                [key: string]: components["schemas"]["MetricGap"][];
+            };
+            /** Metric States */
+            metric_states?: {
+                [key: string]: components["schemas"]["MetricCollectionState"];
+            };
             /** Metrics */
             metrics?: {
                 [key: string]: Record<string, never>[];

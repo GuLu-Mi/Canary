@@ -186,6 +186,8 @@ class CollectorSyncService:
             detail=SessionSnapshot(
                 summary=detail.get("summary") or {},
                 metrics=detail.get("metrics") or {},
+                metric_gaps=detail.get("metric_gaps") or {},
+                metric_states=detail.get("metric_states") or {},
                 logs=detail.get("logs") or [],
                 alerts=detail.get("alerts") or [],
             ),

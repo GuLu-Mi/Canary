@@ -63,6 +63,9 @@ class DistributedTests(unittest.TestCase):
                     ended_at="2026-04-13T02:00:10+00:00",
                 )
                 db.add_metric(session["id"], "cpu_usage", "process", 20.0, "%", {"pid": 1})
+                db.add_metric_stream_event(session["id"], "sysmon", "started", ts="2026-04-13T02:00:01+00:00")
+                db.add_metric_stream_event(session["id"], "sysmon", "interrupted", ts="2026-04-13T02:00:03+00:00")
+                db.add_metric_stream_event(session["id"], "sysmon", "recovered", ts="2026-04-13T02:00:05+00:00")
                 report_path = settings.reports_dir / f"{session['id']}.html"
                 report_path.write_text("<html><body>待同步报告</body></html>", encoding="utf-8")
                 db.mark_session_report_ready(session["id"], str(report_path), sample_count=1)
@@ -80,6 +83,8 @@ class DistributedTests(unittest.TestCase):
 
                 self.assertEqual([call[0] for call in fake_client.calls], ["/api/collector/heartbeat", "/api/collector/reports"])
                 self.assertEqual(fake_client.calls[1][1]["session"]["session_name"], "待同步报告")
+                self.assertEqual(fake_client.calls[1][1]["detail"]["metric_states"]["cpu_usage"]["stream_name"], "sysmon")
+                self.assertEqual(fake_client.calls[1][1]["detail"]["metric_gaps"]["cpu_usage"][0]["reason"], "stream-interrupted")
                 self.assertEqual(db.list_pending_shared_report_ids(), [])
         finally:
             for key, value in original.items():

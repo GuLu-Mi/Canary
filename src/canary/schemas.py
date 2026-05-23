@@ -173,8 +173,27 @@ class SessionDetailResponse(BaseModel):
     live: bool
     summary: dict[str, Any] = Field(default_factory=dict)
     metrics: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    metric_gaps: dict[str, list["MetricGap"]] = Field(default_factory=dict)
+    metric_states: dict[str, "MetricCollectionState"] = Field(default_factory=dict)
     logs: list[dict[str, Any]] = Field(default_factory=list)
     alerts: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class MetricGap(BaseModel):
+    start_ts: str
+    end_ts: str | None = None
+    stream_name: str
+    reason: str
+    message: str | None = None
+
+
+class MetricCollectionState(BaseModel):
+    state: str
+    stream_name: str
+    first_sample_ts: str | None = None
+    last_sample_ts: str | None = None
+    last_event_ts: str | None = None
+    message: str | None = None
 
 
 class CompareSessionResponse(BaseModel):
@@ -199,6 +218,8 @@ class CollectorNodeHeartbeat(BaseModel):
 class SessionSnapshot(BaseModel):
     summary: dict[str, Any] = Field(default_factory=dict)
     metrics: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    metric_gaps: dict[str, list[MetricGap]] = Field(default_factory=dict)
+    metric_states: dict[str, MetricCollectionState] = Field(default_factory=dict)
     logs: list[dict[str, Any]] = Field(default_factory=list)
     alerts: list[dict[str, Any]] = Field(default_factory=list)
 

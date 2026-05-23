@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .adapters.base import BaseMobileAdapter
+from .chart_metadata import build_metric_chart_metadata
 from .db import Database
 from .event_bus import EventBus
 from .reporting import ReportRenderer
@@ -161,14 +162,26 @@ class SessionManager:
     async def tunneld_running(self) -> bool:
         return await self.adapter.tunneld_running()
 
-    def get_session_detail(self, session_id: str, *, limit_per_metric: int = 5000) -> dict[str, Any]:
+    def get_session_detail(self, session_id: str, *, limit_per_metric: int | None = None) -> dict[str, Any]:
         session = self.db.get_session(session_id)
         if not session:
             raise RuntimeError(f"Unknown session {session_id}")
+        metrics = _filter_metric_mapping(self.db.metric_series(session_id, limit_per_metric=limit_per_metric, slim=True))
+        metric_gaps, metric_states = build_metric_chart_metadata(
+            session,
+            metrics,
+            self.db.list_metric_stream_events(session_id),
+        )
+        snapshot_gaps, snapshot_states = self.db.metric_chart_snapshot(session_id)
+        if snapshot_gaps or snapshot_states:
+            metric_gaps = snapshot_gaps
+            metric_states = snapshot_states
         return {
             "session": session,
             "summary": _filter_metric_mapping(self.db.metric_summary(session_id)),
-            "metrics": _filter_metric_mapping(self.db.metric_series(session_id, limit_per_metric=limit_per_metric, slim=True)),
+            "metrics": metrics,
+            "metric_gaps": metric_gaps,
+            "metric_states": metric_states,
             "logs": self.db.list_logs(session_id),
             "alerts": self.db.list_alerts(session_id),
             "live": session_id in self._runners and not self._runners[session_id].stop_event.is_set(),

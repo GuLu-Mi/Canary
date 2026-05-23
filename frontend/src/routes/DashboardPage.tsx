@@ -32,6 +32,8 @@ function normalizeSessionDetail(data: unknown): SessionDetail {
     ...detail,
     summary: detail.summary ?? {},
     metrics: detail.metrics ?? {},
+    metric_gaps: detail.metric_gaps ?? {},
+    metric_states: detail.metric_states ?? {},
     logs: detail.logs ?? [],
     alerts: detail.alerts ?? [],
   };

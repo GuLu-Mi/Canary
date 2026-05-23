@@ -1,4 +1,5 @@
-import type { MetricPoint, SessionDetail } from "../api/types";
+import type { EChartsOption } from "echarts";
+import type { MetricGap, MetricPoint, SessionDetail } from "../api/types";
 import { formatAxisNumber, formatDuration, formatMetricValue, niceStep, parseTimestamp } from "./format";
 import { CHART_DEFINITIONS, isHiddenMetric, prettyMetricName } from "./metrics";
 
@@ -125,15 +126,144 @@ function normalizeChartPoints(points: MetricPoint[], detail: SessionDetail): { p
   };
 }
 
-function padLeadingZeroGap(points: TimedPoint[]): TimedPoint[] {
-  if (!points.length) return points;
-  const firstPoint = points[0];
-  if (!Number.isFinite(firstPoint.timeSec) || firstPoint.timeSec <= 0) return points;
-  const padded = [{ timeSec: 0, value: 0 }];
-  if (firstPoint.value !== 0) {
-    padded.push({ timeSec: firstPoint.timeSec, value: 0 });
+function elapsedSessionSeconds(timestamp: string | null | undefined, detail: SessionDetail): number | null {
+  const startedAt = parseTimestamp(detail.session?.started_at);
+  const pointTs = parseTimestamp(timestamp);
+  if (startedAt === null || pointTs === null) return null;
+  return Math.max(0, (pointTs - startedAt) / 1000);
+}
+
+export function buildGapAwareLineData(points: MetricPoint[], gaps: MetricGap[], detail: SessionDetail): Array<[number, number | null]> {
+  const series = normalizeChartPoints(points, detail);
+  const values = series.points.map((point) => ({ timeSec: point.timeSec, value: point.value as number | null, order: 1 }));
+
+  gaps.forEach((gap) => {
+    const startSec = elapsedSessionSeconds(gap.start_ts, detail);
+    if (startSec === null) return;
+    values.push({ timeSec: startSec, value: null, order: 0 });
+    const endSec = elapsedSessionSeconds(gap.end_ts, detail);
+    if (endSec !== null) {
+      values.push({ timeSec: endSec, value: null, order: 0 });
+    }
+  });
+
+  return values
+    .sort((left, right) => (left.timeSec === right.timeSec ? left.order - right.order : left.timeSec - right.timeSec))
+    .map((point) => [point.timeSec, point.value]);
+}
+
+function buildGapMarkAreas(gaps: MetricGap[], detail: SessionDetail): Array<[{ xAxis: number }, { xAxis: number }]> {
+  return gaps.flatMap((gap) => {
+    const startSec = elapsedSessionSeconds(gap.start_ts, detail);
+    const endSec = elapsedSessionSeconds(gap.end_ts, detail);
+    if (startSec === null || endSec === null) return [];
+    return [[{ xAxis: startSec }, { xAxis: endSec }]];
+  });
+}
+
+export function buildMetricChartOption(detail: SessionDetail, spec: ChartSpec): EChartsOption {
+  const gaps = detail.metric_gaps?.[spec.metricName] ?? [];
+  const markAreas = buildGapMarkAreas(gaps, detail);
+  const yAxisName = spec.unit ? `数值 (${spec.unit})` : "数值";
+
+  // 根据会话已运行时长，选择 X 轴初始标签步长；dataZoom 缩放后由 EChart 组件动态重算 interval
+  const { totalDurationSec } = normalizeChartPoints(spec.points, detail);
+  const labelStep = pickLabelStep(totalDurationSec);
+  // X 轴右端向上对齐到 60 的整数倍，避免出现大段右侧空白
+  const xAxisMax = computeXAxisMax(totalDurationSec);
+
+  return {
+    animation: false,
+    grid: {
+      top: 26,
+      right: 26,
+      bottom: 64,
+      left: 64,
+      containLabel: false,
+    },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "cross" },
+      valueFormatter: (value) => (value === null || value === undefined ? "-" : formatMetricValue(Number(value), spec.unit)),
+    },
+    xAxis: {
+      type: "value",
+      min: 0,
+      max: xAxisMax,
+      interval: labelStep,
+      axisLabel: {
+        color: "#60758b",
+        formatter: (value: number) => formatDuration(Number(value), 1),
+      },
+      splitLine: { lineStyle: { color: "#eef4f9" } },
+    },
+    yAxis: {
+      type: "value",
+      name: yAxisName,
+      nameLocation: "middle",
+      nameGap: 46,
+      axisLabel: {
+        color: "#60758b",
+        formatter: (value: number) => formatAxisNumber(Number(value), niceStep(Math.abs(Number(value)) || 1)),
+      },
+      splitLine: { lineStyle: { color: "#dbe7f2", type: "dashed" } },
+    },
+    dataZoom: [
+      // minValueSpan: 1 → 缩放/拖动时窗口下限 1 秒，禁止放大到亚秒级
+      { type: "inside", xAxisIndex: 0, filterMode: "none", minValueSpan: 1 },
+      { type: "slider", xAxisIndex: 0, filterMode: "none", height: 28, bottom: 8, minValueSpan: 1 },
+    ],
+    series: [
+      {
+        name: spec.title,
+        type: "line",
+        data: buildGapAwareLineData(spec.points, gaps, detail),
+        sampling: "lttb",
+        connectNulls: false,
+        showSymbol: false,
+        smooth: false,
+        lineStyle: { color: "#0b6fbf", width: 2.4 },
+        itemStyle: { color: "#0b6fbf" },
+        emphasis: { focus: "series" },
+        markArea: {
+          silent: true,
+          itemStyle: { color: "rgba(96, 117, 139, 0.14)" },
+          data: markAreas,
+        },
+      },
+    ],
+  };
+}
+
+/**
+ * 根据可见时长选择 X 轴标签步长（单位：秒）。
+ * 同一份档位表必须与 src/canary/templates/report.html 中的 pickLabelStep 保持一致。
+ *
+ * 设计：密度感知。可见区间 / TARGET_LABEL_COUNT 得到原始步长，再向上对齐到
+ * NICE_STEPS 中第一个不小于该值的"友好刻度"。这样不论 dataZoom 把窗口缩到多窄，
+ * 可视区里的标签数量始终接近 TARGET_LABEL_COUNT，不会出现挤成一堆的情况。
+ *
+ * 旧版"按全宽 visible 秒数分档"的策略在 dataZoom 缩小可视区后会失效——
+ * 因为 ECharts 数值轴 ticks 按 [min, max] 全段以 interval 切分，可视区像素被
+ * dataZoom 压窄后单位秒数对应的像素也变小，固定 interval 导致标签密度爆炸。
+ */
+const NICE_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200];
+const TARGET_LABEL_COUNT = 8;
+
+export function pickLabelStep(visibleDurationSec: number): number {
+  if (!Number.isFinite(visibleDurationSec) || visibleDurationSec <= 0) return NICE_STEPS[0];
+  const rawStep = visibleDurationSec / TARGET_LABEL_COUNT;
+  for (const step of NICE_STEPS) {
+    if (step >= rawStep) return step;
   }
-  return [...padded, ...points];
+  return NICE_STEPS[NICE_STEPS.length - 1];
+}
+
+/**
+ * X 轴右端向上对齐到 60 的整数倍，保证右端空白 ≤ 60 秒；至少 60 秒以兜底极短会话。
+ */
+export function computeXAxisMax(totalDurationSec: number): number {
+  return Math.max(60, Math.ceil(totalDurationSec / 60) * 60);
 }
 
 function padTrailingValueGap(points: TimedPoint[], totalDurationSec: number, fillValue = 0): TimedPoint[] {
@@ -225,7 +355,7 @@ export function buildRenderChartData(detail: SessionDetail, spec: ChartSpec, emp
   const definition = CHART_DEFINITIONS[spec.metricName] || {};
   const series = normalizeChartPoints(spec.points, detail);
   const actualValues = series.points.map((item) => item.value);
-  let plottedPoints = padLeadingZeroGap(series.points);
+  let plottedPoints = series.points;
   if (definition.padTrailingZeroGap) {
     plottedPoints = padTrailingValueGap(plottedPoints, series.totalDurationSec, 0);
   }

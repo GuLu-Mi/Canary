@@ -34,6 +34,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 canary = [
   "templates/*.html",
+  "report_assets/*.js",
   "web/index.html",
   "web/assets/*",
 ]

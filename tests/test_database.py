@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import re
+import sqlite3
 import time
 
 from canary.db import Database
@@ -57,6 +58,63 @@ class DatabaseTests(unittest.TestCase):
 
             self.assertEqual([point["value"] for point in series["app_energy_impact"]], [1.0, 2.0, 3.0, 4.0])
             self.assertEqual([point["value"] for point in series["cpu_usage"]], [30.0, 40.0])
+
+    def test_metric_series_defaults_to_full_non_energy_history_in_chronological_order(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db = Database(Path(temp_dir) / "test.sqlite3")
+            session = db.create_session(
+                SessionCreateRequest(
+                    device_udid="mock-device",
+                    bundle_id="com.demo.superapp",
+                    metrics=["cpu"],
+                )
+            )
+
+            for index in range(6_200):
+                db.add_metric(session["id"], "cpu_usage", "process", index / 100, "%", {})
+
+            series = db.metric_series(session["id"], slim=True)
+            summary = db.metric_summary(session["id"])
+
+            self.assertEqual(len(series["cpu_usage"]), 6_200)
+            self.assertEqual(series["cpu_usage"][0]["value"], 0.0)
+            self.assertEqual(series["cpu_usage"][-1]["value"], 61.99)
+            self.assertEqual(summary["cpu_usage"]["count"], 6_200)
+            self.assertEqual(summary["cpu_usage"]["min"], 0.0)
+
+    def test_metric_stream_events_round_trip_payload_in_existing_sqlite_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            db_path = Path(temp_dir) / "legacy.sqlite3"
+            sqlite3.connect(db_path).execute("CREATE TABLE legacy_marker (id INTEGER PRIMARY KEY)").close()
+            db = Database(db_path)
+            session = db.create_session(
+                SessionCreateRequest(
+                    device_udid="mock-device",
+                    bundle_id="com.demo.superapp",
+                    metrics=["cpu"],
+                )
+            )
+
+            db.add_metric_stream_event(
+                session["id"],
+                "sysmon",
+                "started",
+                {"generation": 1},
+                ts="2026-05-21T00:00:01+00:00",
+            )
+            db.add_metric_stream_event(
+                session["id"],
+                "sysmon",
+                "retrying",
+                {"attempt": 1},
+                ts="2026-05-21T00:00:02+00:00",
+            )
+
+            events = db.list_metric_stream_events(session["id"])
+
+            self.assertEqual([event["event_type"] for event in events], ["started", "retrying"])
+            self.assertEqual([event["ts"] for event in events], ["2026-05-21T00:00:01+00:00", "2026-05-21T00:00:02+00:00"])
+            self.assertEqual(events[1]["payload"], {"attempt": 1})
 
     def test_old_sqlite_compatible_upserts_keep_latest_values(self):
         with tempfile.TemporaryDirectory() as temp_dir:

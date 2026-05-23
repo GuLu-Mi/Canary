@@ -7,6 +7,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from .chart_metadata import build_metric_chart_metadata
 from .db import Database
 from .presentation import metric_label, metric_unit, ordered_metric_names, status_label
 from .utils import BEIJING_TZ, parse_timestamp
@@ -18,6 +19,7 @@ class ReportRenderer:
             loader=FileSystemLoader(str(templates_dir)),
             autoescape=select_autoescape(["html", "xml"]),
         )
+        self.echarts_runtime_path = Path(__file__).resolve().parent / "report_assets" / "echarts.min.js"
 
     @staticmethod
     def _parse_timestamp(value: str | None) -> datetime | None:
@@ -191,7 +193,6 @@ class ReportRenderer:
         ]
 
         actual_values = [point["value"] for point in chart_points]
-        chart_points = cls._pad_leading_zero_gap(chart_points)
         if pad_trailing_zero_gap:
             chart_points = cls._pad_trailing_value_gap(chart_points, total_duration_sec, 0.0)
         axis_values = [point["value"] for point in chart_points]
@@ -246,6 +247,12 @@ class ReportRenderer:
             raise ValueError(f"Unknown session {session_id}")
         summary = db.metric_summary(session_id)
         metric_series = db.metric_series(session_id, slim=True)
+        raw_session = db.get_session_raw(session_id) or session
+        metric_gaps, metric_states = build_metric_chart_metadata(
+            raw_session,
+            metric_series,
+            db.list_metric_stream_events(session_id),
+        )
         ordered_metrics = ordered_metric_names(session.get("metrics"), summary.keys())
         report_metrics = []
         for metric_name in ordered_metrics:
@@ -265,6 +272,14 @@ class ReportRenderer:
                     "unit": unit,
                     "stats": stats,
                     "chart": chart,
+                    "chart_payload": {
+                        "points": metric_series.get(metric_name, []),
+                        "gaps": metric_gaps.get(metric_name, []),
+                        "state": metric_states.get(metric_name),
+                        "unit": unit,
+                        "started_at": raw_session.get("started_at"),
+                        "ended_at": raw_session.get("ended_at"),
+                    },
                     "headline_value": self._format_metric_value(
                         stats.get("max") if metric_name == "app_energy_impact" else stats.get("avg"),
                         unit,
@@ -301,7 +316,9 @@ class ReportRenderer:
 
     def render_session_report_html(self, db: Database, session_id: str) -> str:
         template = self.environment.get_template("report.html")
-        return template.render(**self.build_session_report_context(db, session_id))
+        context = self.build_session_report_context(db, session_id)
+        context["echarts_runtime"] = self.echarts_runtime_path.read_text(encoding="utf-8")
+        return template.render(**context)
 
     def render_session_report(self, db: Database, session_id: str, output_path: Path) -> Path:
         html = self.render_session_report_html(db, session_id)

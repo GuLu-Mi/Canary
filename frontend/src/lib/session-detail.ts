@@ -1,6 +1,4 @@
 import type { AlertEntry, LogEntry, MetricPoint, SessionDetail } from "../api/types";
-
-const MAX_LIVE_POINTS_PER_METRIC = 5000;
 const MAX_LOG_EVENTS = 500;
 
 export type SessionSocketEvent =
@@ -69,8 +67,7 @@ export function applySessionEvent(detail: SessionDetail, event: SessionSocketEve
         payload: event.payload ?? {},
       },
     ];
-    nextMetrics[event.metric_name] =
-      event.metric_name === "app_energy_impact" ? series : series.slice(-MAX_LIVE_POINTS_PER_METRIC);
+    nextMetrics[event.metric_name] = series;
     return { ...detail, metrics: nextMetrics };
   }
 

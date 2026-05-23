@@ -22,12 +22,12 @@
       .row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid #eef2f7; }
       .row span:last-child { text-align: right; overflow-wrap: anywhere; }
       .chip { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #e9f2ff; color: #0f6cbd; font-size: 12px; }
-      .chart-svg { width: 100%; height: 240px; display: block; margin: 6px 0 10px; }
+      .report-echart { width: 100%; height: 310px; display: block; margin: 6px 0 10px; border-radius: 8px; background: #f7fbff; }
       .empty-chart { color: #7b8da2; font-size: 13px; padding: 24px 0 8px; }
       @media (max-width: 720px) {
         .wrap { padding: 20px 14px 40px; }
         .chart-card { padding: 16px; }
-        .chart-svg { height: 220px; }
+        .report-echart { height: 280px; }
         .chart-meta { text-align: left; }
       }
     </style>
@@ -55,61 +55,8 @@
                 <div class="chart-meta">{{ item.chart.summary_text }}</div>
               </div>
               {% if item.chart.has_data %}
-                <svg class="chart-svg" viewBox="0 0 {{ item.chart.width }} {{ item.chart.height }}" preserveAspectRatio="none">
-                  <rect x="0" y="0" width="{{ item.chart.width }}" height="{{ item.chart.height }}" rx="18" fill="#f7fbff"></rect>
-                  {% for tick in item.chart.y_ticks %}
-                    <line
-                      x1="{{ item.chart.padding.left }}"
-                      y1="{{ "%.2f"|format(tick.y) }}"
-                      x2="{{ item.chart.width - item.chart.padding.right }}"
-                      y2="{{ "%.2f"|format(tick.y) }}"
-                      stroke="#dbe7f2"
-                      stroke-dasharray="4 4"
-                    ></line>
-                    <text x="{{ item.chart.padding.left - 10 }}" y="{{ "%.2f"|format(tick.y + 4) }}" text-anchor="end" font-size="12" fill="#60758b">{{ tick.label }}</text>
-                  {% endfor %}
-                  {% for tick in item.chart.x_ticks %}
-                    <line
-                      x1="{{ "%.2f"|format(tick.x) }}"
-                      y1="{{ item.chart.padding.top }}"
-                      x2="{{ "%.2f"|format(tick.x) }}"
-                      y2="{{ item.chart.height - item.chart.padding.bottom }}"
-                      stroke="#eef4f9"
-                    ></line>
-                    <text x="{{ "%.2f"|format(tick.x) }}" y="{{ item.chart.height - 16 }}" text-anchor="middle" font-size="12" fill="#60758b">{{ tick.label }}</text>
-                  {% endfor %}
-                  <line
-                    x1="{{ item.chart.padding.left }}"
-                    y1="{{ item.chart.height - item.chart.padding.bottom }}"
-                    x2="{{ item.chart.width - item.chart.padding.right }}"
-                    y2="{{ item.chart.height - item.chart.padding.bottom }}"
-                    stroke="#a8bfd6"
-                  ></line>
-                  <line
-                    x1="{{ item.chart.padding.left }}"
-                    y1="{{ item.chart.padding.top }}"
-                    x2="{{ item.chart.padding.left }}"
-                    y2="{{ item.chart.height - item.chart.padding.bottom }}"
-                    stroke="#a8bfd6"
-                  ></line>
-                  <polyline fill="none" stroke="#0b6fbf" stroke-width="3" points="{{ item.chart.polyline }}"></polyline>
-                  <circle cx="{{ "%.2f"|format(item.chart.last_point.x) }}" cy="{{ "%.2f"|format(item.chart.last_point.y) }}" r="4" fill="#0b6fbf"></circle>
-                  <text
-                    x="{{ "%.2f"|format(item.chart.padding.left + item.chart.plot_width / 2) }}"
-                    y="{{ item.chart.height - 2 }}"
-                    text-anchor="middle"
-                    font-size="12"
-                    fill="#60758b"
-                  >{{ item.chart.x_axis_label }}</text>
-                  <text
-                    x="20"
-                    y="{{ "%.2f"|format(item.chart.padding.top + item.chart.plot_height / 2) }}"
-                    text-anchor="middle"
-                    font-size="12"
-                    fill="#60758b"
-                    transform="rotate(-90 20 {{ "%.2f"|format(item.chart.padding.top + item.chart.plot_height / 2) }})"
-                  >{{ item.chart.y_axis_label }}</text>
-                </svg>
+                <div class="report-echart" id="report-chart-{{ loop.index0 }}"></div>
+                <script type="application/json" class="report-chart-payload" data-target="report-chart-{{ loop.index0 }}">{{ item.chart_payload | tojson }}</script>
               {% else %}
                 <div class="empty-chart">暂无折线数据</div>
               {% endif %}
@@ -163,5 +110,191 @@
         {% endif %}
       </section>
     </div>
+    <script>{{ echarts_runtime | safe }}</script>
+    <script>
+      (() => {
+        function elapsedSeconds(ts, payload) {
+          const startedAt = Date.parse(payload.started_at || "");
+          const value = Date.parse(ts || "");
+          if (!Number.isFinite(startedAt) || !Number.isFinite(value)) return null;
+          return Math.max(0, (value - startedAt) / 1000);
+        }
+
+        function totalDurationSeconds(payload) {
+          const started = Date.parse(payload.started_at || "");
+          const ended = Date.parse(payload.ended_at || "");
+          if (Number.isFinite(started) && Number.isFinite(ended) && ended >= started) {
+            return Math.max(0, (ended - started) / 1000);
+          }
+          let maxElapsed = 0;
+          (payload.points || []).forEach((point) => {
+            const sec = elapsedSeconds(point.ts, payload);
+            if (sec !== null && sec > maxElapsed) maxElapsed = sec;
+          });
+          if (maxElapsed > 0) return maxElapsed;
+          return Math.max((payload.points || []).length - 1, 1);
+        }
+
+        // 同一份档位表必须与 frontend/src/lib/chart.ts 中的 pickLabelStep 保持一致。
+        // 密度感知：可见秒数 / TARGET_LABEL_COUNT 得到原始步长，再向上对齐到 NICE_STEPS。
+        const NICE_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1200, 1800, 3600, 7200];
+        const TARGET_LABEL_COUNT = 8;
+        function pickLabelStep(seconds) {
+          if (!Number.isFinite(seconds) || seconds <= 0) return NICE_STEPS[0];
+          const raw = seconds / TARGET_LABEL_COUNT;
+          for (const step of NICE_STEPS) {
+            if (step >= raw) return step;
+          }
+          return NICE_STEPS[NICE_STEPS.length - 1];
+        }
+
+        function computeXAxisMax(totalDurationSec) {
+          return Math.max(60, Math.ceil(totalDurationSec / 60) * 60);
+        }
+
+        // 根据 ECharts 实例当前 dataZoom 状态推断 X 轴可见区间（秒），兼容 startValue/endValue 与 start/end 两种形态。
+        function computeVisibleDurationSec(chart, totalDurationSec) {
+          const option = chart.getOption() || {};
+          const dz = (option.dataZoom || [])[0] || {};
+          if (typeof dz.startValue === "number" && typeof dz.endValue === "number") {
+            return Math.max(0, dz.endValue - dz.startValue);
+          }
+          const xAxisRaw = option.xAxis;
+          const xAxis = Array.isArray(xAxisRaw) ? xAxisRaw[0] : xAxisRaw;
+          const axisMax = xAxis && typeof xAxis.max === "number" ? xAxis.max : computeXAxisMax(totalDurationSec);
+          const axisMin = xAxis && typeof xAxis.min === "number" ? xAxis.min : 0;
+          const span = axisMax - axisMin;
+          if (span <= 0) return 0;
+          const startPct = typeof dz.start === "number" ? dz.start : 0;
+          const endPct = typeof dz.end === "number" ? dz.end : 100;
+          return Math.max(0, ((endPct - startPct) / 100) * span);
+        }
+
+        function durationLabel(seconds) {
+          const safe = Math.max(0, Number(seconds) || 0);
+          if (safe >= 3600) {
+            const totalMinutes = Math.round(safe / 60);
+            return `${Math.floor(totalMinutes / 60)}小时${totalMinutes % 60}分`;
+          }
+          if (safe >= 60) {
+            const whole = Math.round(safe);
+            return `${Math.floor(whole / 60)}分${whole % 60}秒`;
+          }
+          return `${safe.toFixed(safe < 10 ? 1 : 0)}秒`;
+        }
+
+        function lineData(payload) {
+          const data = [];
+          const fallbackDuration = Math.max((payload.points || []).length - 1, 1);
+          (payload.points || []).forEach((point, index) => {
+            const value = Number(point.value);
+            if (!Number.isFinite(value)) return;
+            const timeSec = elapsedSeconds(point.ts, payload);
+            data.push({ order: 1, timeSec: timeSec === null ? index / fallbackDuration : timeSec, value });
+          });
+          (payload.gaps || []).forEach((gap) => {
+            const start = elapsedSeconds(gap.start_ts, payload);
+            const end = elapsedSeconds(gap.end_ts, payload);
+            if (start !== null) data.push({ order: 0, timeSec: start, value: null });
+            if (end !== null) data.push({ order: 0, timeSec: end, value: null });
+          });
+          data.sort((left, right) => left.timeSec === right.timeSec ? left.order - right.order : left.timeSec - right.timeSec);
+          return data.map((point) => [point.timeSec, point.value]);
+        }
+
+        function gapAreas(payload) {
+          return (payload.gaps || []).flatMap((gap) => {
+            const start = elapsedSeconds(gap.start_ts, payload);
+            const end = elapsedSeconds(gap.end_ts, payload);
+            return start === null || end === null ? [] : [[{ xAxis: start }, { xAxis: end }]];
+          });
+        }
+
+        function chartOption(payload, totalDurationSec, labelStep) {
+          const xAxisMax = computeXAxisMax(totalDurationSec);
+          return {
+            animation: false,
+            grid: { top: 26, right: 26, bottom: 64, left: 64 },
+            tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+            xAxis: {
+              type: "value",
+              min: 0,
+              max: xAxisMax,
+              interval: labelStep,
+              axisLabel: { color: "#60758b", formatter: durationLabel },
+              splitLine: { lineStyle: { color: "#eef4f9" } },
+            },
+            yAxis: {
+              type: "value",
+              name: payload.unit ? `数值 (${payload.unit})` : "数值",
+              nameLocation: "middle",
+              nameGap: 46,
+              axisLabel: { color: "#60758b" },
+              splitLine: { lineStyle: { color: "#dbe7f2", type: "dashed" } },
+            },
+            dataZoom: [
+              { type: "inside", xAxisIndex: 0, filterMode: "none", minValueSpan: 1 },
+              { type: "slider", xAxisIndex: 0, filterMode: "none", height: 28, bottom: 8, minValueSpan: 1 },
+            ],
+            series: [{
+              type: "line",
+              data: lineData(payload),
+              connectNulls: false,
+              showSymbol: false,
+              sampling: "lttb",
+              lineStyle: { color: "#0b6fbf", width: 2.4 },
+              itemStyle: { color: "#0b6fbf" },
+              markArea: {
+                silent: true,
+                itemStyle: { color: "rgba(96, 117, 139, 0.14)" },
+                data: gapAreas(payload),
+              },
+            }],
+          };
+        }
+
+        document.querySelectorAll(".report-chart-payload").forEach((node) => {
+          const target = document.getElementById(node.dataset.target || "");
+          if (!target) return;
+          const payload = JSON.parse(node.textContent || "{}");
+          const totalDurationSec = totalDurationSeconds(payload);
+          let currentInterval = pickLabelStep(totalDurationSec);
+          const chart = echarts.init(target, undefined, { renderer: "svg" });
+          chart.setOption(chartOption(payload, totalDurationSec, currentInterval));
+
+          // dataZoom trailing debounce：拖动期间不触发 setOption，停止 120ms
+          // 后才重算 X 轴标签步长。与前端 EChart.tsx 节流策略镜像，确保
+          // slider 拖动 100% 跟手；标签在松手后平滑切到新档位。
+          let debounceTimer = null;
+          chart.on("datazoom", () => {
+            if (debounceTimer !== null) clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => {
+              debounceTimer = null;
+              const visibleSec = computeVisibleDurationSec(chart, totalDurationSec);
+              const next = pickLabelStep(visibleSec);
+              if (next === currentInterval) return;
+              currentInterval = next;
+              chart.setOption({ xAxis: { interval: next } });
+            }, 120);
+          });
+
+          // 滚轮触底拦截：与前端 EChart.tsx 镜像。窗口收缩到 MIN_VISIBLE_SEC 时
+          // 拦截"放大方向"的 wheel 事件，避免 ECharts 默认的"触底平移"反直觉行为。
+          // 滚轮 = 缩放语义；想平移请用下方 slider。
+          const MIN_VISIBLE_SEC = 1;
+          const MIN_SPAN_EPSILON = 1.0001;
+          target.addEventListener("wheel", (e) => {
+            if (e.deltaY >= 0) return;
+            const visibleSec = computeVisibleDurationSec(chart, totalDurationSec);
+            if (visibleSec <= MIN_VISIBLE_SEC * MIN_SPAN_EPSILON) {
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }, { capture: true, passive: false });
+
+          window.addEventListener("resize", () => chart.resize());
+        });
+      })();
+    </script>
   </body>
 </html>

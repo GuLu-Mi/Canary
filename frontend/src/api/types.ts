@@ -14,6 +14,23 @@ export interface MetricPoint {
   payload?: Record<string, unknown>;
 }
 
+export interface MetricGap {
+  start_ts: string;
+  end_ts: string | null;
+  stream_name: "sysmon" | "network" | "graphics" | "energy";
+  reason: "stream-interrupted" | "pid-lost" | "stream-failed";
+  message?: string | null;
+}
+
+export interface MetricCollectionState {
+  state: "waiting" | "collecting" | "interrupted" | "failed" | "finished";
+  stream_name: "sysmon" | "network" | "graphics" | "energy";
+  first_sample_ts: string | null;
+  last_sample_ts: string | null;
+  last_event_ts: string | null;
+  message?: string | null;
+}
+
 export interface LogEntry {
   ts: string;
   source: string;
@@ -33,9 +50,11 @@ export interface AlertEntry {
 type GeneratedSessionDetail = components["schemas"]["SessionDetailResponse"];
 type GeneratedCompareResult = components["schemas"]["CompareSessionResponse"];
 
-export type SessionDetail = Omit<GeneratedSessionDetail, "summary" | "metrics" | "logs" | "alerts"> & {
+export type SessionDetail = Omit<GeneratedSessionDetail, "summary" | "metrics" | "metric_gaps" | "metric_states" | "logs" | "alerts"> & {
   summary: Record<string, unknown>;
   metrics: Record<string, MetricPoint[]>;
+  metric_gaps: Record<string, MetricGap[]>;
+  metric_states: Record<string, MetricCollectionState>;
   logs: LogEntry[];
   alerts: AlertEntry[];
 };
