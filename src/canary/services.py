@@ -3,7 +3,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shlex
 import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -46,12 +49,7 @@ class SessionManager:
         self._devices_cache: list[DeviceInfo] | None = None
         self._devices_cache_at: float = 0.0
 
-    def _ensure_collection_enabled(self) -> None:
-        if not self.settings.collection_enabled:
-            raise RuntimeError("当前节点为中心平台模式，不提供本机设备采集能力")
-
     async def refresh_devices(self) -> list[DeviceInfo]:
-        self._ensure_collection_enabled()
         now = time.monotonic()
         if self._devices_cache is not None and (now - self._devices_cache_at) < self._DEVICE_CACHE_TTL:
             return self._devices_cache
@@ -66,13 +64,11 @@ class SessionManager:
         return any(metric in {"cpu", "memory", "network", "fps", "energy", "battery"} for metric in payload.metrics)
 
     async def list_apps(self, udid: str) -> list[dict[str, Any]]:
-        self._ensure_collection_enabled()
         device = await self.get_device(udid)
         apps = await self.adapter.list_apps(device)
         return [app.model_dump() for app in apps]
 
     async def get_device(self, udid: str) -> DeviceInfo:
-        self._ensure_collection_enabled()
         devices = await self.refresh_devices()
         for device in devices:
             if device.udid == udid:
@@ -80,7 +76,6 @@ class SessionManager:
         raise RuntimeError(f"Device not found: {udid}")
 
     async def start_session(self, payload: SessionCreateRequest) -> dict[str, Any]:
-        self._ensure_collection_enabled()
         if self._requires_dvt(payload) and not payload.bundle_id:
             raise RuntimeError("在收集 CPU、内存、网络、屏幕帧率和耗电时，需提供 bundle_id，请确保已勾选应用")
         device = await self.get_device(payload.device_udid)
@@ -91,14 +86,9 @@ class SessionManager:
                 raise RuntimeError(
                     "会话需要通过隧道获取 iOS 开发服务，但隧道功能并未运行。\n"
                     "请先在终端中运行此命令：\n"
-                    "sudo python3 -m pymobiledevice3 remote tunneld"
+                    f"{self.tunneld_command()}"
                 )
-        session = self.db.create_session(
-            payload,
-            node_id=self.settings.node_id,
-            node_name=self.settings.node_name,
-            source_type="local",
-        )
+        session = self.db.create_session(payload)
         runner = SessionRunner(
             session_id=session["id"],
             request=payload,
@@ -155,12 +145,17 @@ class SessionManager:
         return {"id": session_id, "deleted": True}
 
     async def start_tunneld(self) -> bool:
-        self._ensure_collection_enabled()
         handle = await self.adapter.start_tunneld()
         return handle is not None
 
     async def tunneld_running(self) -> bool:
         return await self.adapter.tunneld_running()
+
+    def tunneld_command(self) -> str:
+        command = [self.settings.pymobiledevice3_python, "-m", "pymobiledevice3", "remote", "tunneld"]
+        if sys.platform == "win32":
+            return subprocess.list2cmdline(command)
+        return shlex.join(["sudo", *command])
 
     def get_session_detail(self, session_id: str, *, limit_per_metric: int | None = None) -> dict[str, Any]:
         session = self.db.get_session(session_id)
@@ -172,10 +167,6 @@ class SessionManager:
             metrics,
             self.db.list_metric_stream_events(session_id),
         )
-        snapshot_gaps, snapshot_states = self.db.metric_chart_snapshot(session_id)
-        if snapshot_gaps or snapshot_states:
-            metric_gaps = snapshot_gaps
-            metric_states = snapshot_states
         return {
             "session": session,
             "summary": _filter_metric_mapping(self.db.metric_summary(session_id)),

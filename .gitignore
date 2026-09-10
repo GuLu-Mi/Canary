@@ -77,3 +77,4 @@ docs/
 .env.*
 !frontend/.env.development
 !.env.*.example
+!.env.example

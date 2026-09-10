@@ -69,20 +69,9 @@ class Database:
                     duration_sec INTEGER,
                     started_at TEXT,
                     ended_at TEXT,
-                    error_message TEXT
-                );
-
-                CREATE TABLE IF NOT EXISTS collector_nodes (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL,
-                    host_name TEXT,
-                    role TEXT,
-                    adapter_mode TEXT,
-                    status TEXT,
-                    device_count INTEGER,
-                    running_session_count INTEGER,
-                    last_seen_at TEXT,
-                    raw_json TEXT
+                    error_message TEXT,
+                    report_html_path TEXT,
+                    sample_count_cached INTEGER
                 );
 
                 CREATE TABLE IF NOT EXISTS metric_samples (
@@ -136,19 +125,6 @@ class Database:
                 """
             )
             self._conn.commit()
-        self._ensure_column("devices", "cpu_core_count", "INTEGER")
-        self._ensure_column("sessions", "node_id", "TEXT")
-        self._ensure_column("sessions", "node_name", "TEXT")
-        self._ensure_column("sessions", "source_type", "TEXT DEFAULT 'local'")
-        self._ensure_column("sessions", "report_html_path", "TEXT")
-        self._ensure_column("sessions", "sample_count_cached", "INTEGER")
-        self._ensure_column("sessions", "summary_json", "TEXT")
-        self._ensure_column("sessions", "metrics_snapshot_json", "TEXT")
-        self._ensure_column("sessions", "metric_gaps_snapshot_json", "TEXT")
-        self._ensure_column("sessions", "metric_states_snapshot_json", "TEXT")
-        self._ensure_column("sessions", "logs_snapshot_json", "TEXT")
-        self._ensure_column("sessions", "alerts_snapshot_json", "TEXT")
-        self._ensure_column("sessions", "shared_report_synced_at", "TEXT")
         # 索引：加速按 session_id 查询指标、日志、告警、产物
         with self._lock:
             self._conn.executescript(
@@ -180,22 +156,6 @@ class Database:
             self._conn.commit()
             self._pending_count = 0
             self._last_flush_at = time.monotonic()
-
-    def _ensure_column(self, table_name: str, column_name: str, definition: str) -> None:
-        _validate_identifier(table_name, "table name")
-        _validate_identifier(column_name, "column name")
-        # definition 只允许类型关键字和简单默认值（如 "TEXT DEFAULT 'local'"）
-        if not re.match(r"^[A-Za-z]+(\s+DEFAULT\s+'[A-Za-z0-9_]*')?$", definition):
-            raise ValueError(f"不安全的列定义: {definition!r}")
-        with self._lock:
-            columns = {
-                row["name"]
-                for row in self._conn.execute(f"PRAGMA table_info({table_name})").fetchall()
-            }
-            if column_name in columns:
-                return
-            self._conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}")
-            self._conn.commit()
 
     def _record_exists(self, table_name: str, key_column: str, key_value: Any) -> bool:
         _validate_identifier(table_name, "table name")
@@ -293,87 +253,7 @@ class Database:
             for row in rows
         ]
 
-    def upsert_collector_node(self, payload: dict[str, Any]) -> None:
-        node_id = str(payload.get("node_id") or payload.get("id") or "").strip()
-        if not node_id:
-            raise ValueError("node_id is required")
-        node_name = str(payload.get("node_name") or payload.get("name") or node_id).strip() or node_id
-        with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO collector_nodes (
-                    id, name, host_name, role, adapter_mode, status,
-                    device_count, running_session_count, last_seen_at, raw_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    name=excluded.name,
-                    host_name=excluded.host_name,
-                    role=excluded.role,
-                    adapter_mode=excluded.adapter_mode,
-                    status=excluded.status,
-                    device_count=excluded.device_count,
-                    running_session_count=excluded.running_session_count,
-                    last_seen_at=excluded.last_seen_at,
-                    raw_json=excluded.raw_json
-                """,
-                (
-                    node_id,
-                    node_name,
-                    payload.get("host_name"),
-                    payload.get("role"),
-                    payload.get("adapter_mode"),
-                    payload.get("status") or "online",
-                    int(payload.get("device_count") or 0),
-                    int(payload.get("running_session_count") or 0),
-                    payload.get("last_seen_at") or utc_now_iso(),
-                    dumps_json(payload),
-                ),
-            )
-            self._conn.commit()
-
-    def list_collector_nodes(self) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT id, name, host_name, role, adapter_mode, status, device_count, running_session_count, last_seen_at
-                FROM collector_nodes
-                ORDER BY COALESCE(last_seen_at, '') DESC, name ASC
-                """
-            ).fetchall()
-        return [
-            {
-                "node_id": row["id"],
-                "node_name": row["name"],
-                "host_name": row["host_name"],
-                "role": row["role"],
-                "adapter_mode": row["adapter_mode"],
-                "status": row["status"] or "online",
-                "device_count": int(row["device_count"] or 0),
-                "running_session_count": int(row["running_session_count"] or 0),
-                "last_seen_at": format_beijing_time(row["last_seen_at"]),
-            }
-            for row in rows
-        ]
-
-    def count_active_sessions(self) -> int:
-        with self._lock:
-            row = self._conn.execute(
-                """
-                SELECT COUNT(*)
-                FROM sessions
-                WHERE status IN ('queued', 'starting', 'running', 'stopping')
-                """
-            ).fetchone()
-        return int(row[0] if row else 0)
-
-    def create_session(
-        self,
-        payload: SessionCreateRequest,
-        *,
-        node_id: str | None = None,
-        node_name: str | None = None,
-        source_type: str = "local",
-    ) -> dict[str, Any]:
+    def create_session(self, payload: SessionCreateRequest) -> dict[str, Any]:
         session_id = uuid.uuid4().hex
         session_label = payload.bundle_id or payload.device_udid
         record = {
@@ -389,9 +269,6 @@ class Database:
             "started_at": None,
             "ended_at": None,
             "error_message": None,
-            "node_id": node_id,
-            "node_name": node_name,
-            "source_type": source_type,
             "report_html_path": None,
             "sample_count_cached": 0,
         }
@@ -401,8 +278,8 @@ class Database:
                 INSERT INTO sessions (
                     id, session_name, device_udid, bundle_id, pid, status,
                     metrics_json, thresholds_json, duration_sec, started_at, ended_at, error_message,
-                    node_id, node_name, source_type, report_html_path, sample_count_cached
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    report_html_path, sample_count_cached
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record["id"],
@@ -417,9 +294,6 @@ class Database:
                     record["started_at"],
                     record["ended_at"],
                     record["error_message"],
-                    record["node_id"],
-                    record["node_name"],
-                    record["source_type"],
                     record["report_html_path"],
                     record["sample_count_cached"],
                 ),
@@ -484,104 +358,6 @@ class Database:
                 WHERE id=?
                 """,
                 (report_html_path, sample_count, session_id),
-            )
-            self._conn.commit()
-
-    def mark_session_shared_synced(self, session_id: str) -> None:
-        with self._lock:
-            self._conn.execute(
-                "UPDATE sessions SET shared_report_synced_at=? WHERE id=?",
-                (utc_now_iso(), session_id),
-            )
-            self._conn.commit()
-
-    def list_pending_shared_report_ids(self, limit: int = 20) -> list[str]:
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT id
-                FROM sessions
-                WHERE status IN ('finished', 'error')
-                  AND report_html_path IS NOT NULL
-                  AND TRIM(report_html_path) <> ''
-                  AND shared_report_synced_at IS NULL
-                ORDER BY COALESCE(ended_at, started_at, id) ASC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
-        return [str(row["id"]) for row in rows]
-
-    def import_shared_session(self, payload: dict[str, Any], report_html_path: str) -> None:
-        session = payload.get("session") or {}
-        detail = payload.get("detail") or {}
-        node = payload.get("node") or {}
-        session_id = str(session.get("id") or "").strip()
-        if not session_id:
-            raise ValueError("session.id is required")
-
-        with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO sessions (
-                    id, session_name, device_udid, bundle_id, pid, status,
-                    metrics_json, thresholds_json, duration_sec, started_at, ended_at, error_message,
-                    node_id, node_name, source_type, report_html_path, sample_count_cached,
-                    summary_json, metrics_snapshot_json, metric_gaps_snapshot_json, metric_states_snapshot_json,
-                    logs_snapshot_json, alerts_snapshot_json,
-                    shared_report_synced_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    session_name=excluded.session_name,
-                    device_udid=excluded.device_udid,
-                    bundle_id=excluded.bundle_id,
-                    pid=excluded.pid,
-                    status=excluded.status,
-                    metrics_json=excluded.metrics_json,
-                    thresholds_json=excluded.thresholds_json,
-                    duration_sec=excluded.duration_sec,
-                    started_at=excluded.started_at,
-                    ended_at=excluded.ended_at,
-                    error_message=excluded.error_message,
-                    node_id=excluded.node_id,
-                    node_name=excluded.node_name,
-                    source_type=excluded.source_type,
-                    report_html_path=excluded.report_html_path,
-                    sample_count_cached=excluded.sample_count_cached,
-                    summary_json=excluded.summary_json,
-                    metrics_snapshot_json=excluded.metrics_snapshot_json,
-                    metric_gaps_snapshot_json=excluded.metric_gaps_snapshot_json,
-                    metric_states_snapshot_json=excluded.metric_states_snapshot_json,
-                    logs_snapshot_json=excluded.logs_snapshot_json,
-                    alerts_snapshot_json=excluded.alerts_snapshot_json,
-                    shared_report_synced_at=excluded.shared_report_synced_at
-                """,
-                (
-                    session_id,
-                    session.get("session_name") or session_id,
-                    session.get("device_udid") or "-",
-                    session.get("bundle_id"),
-                    session.get("pid"),
-                    session.get("status") or "finished",
-                    dumps_json(session.get("metrics") or []),
-                    dumps_json(session.get("thresholds") or {}),
-                    session.get("duration_sec"),
-                    session.get("started_at"),
-                    session.get("ended_at"),
-                    session.get("error_message"),
-                    session.get("node_id") or node.get("node_id") or node.get("id"),
-                    session.get("node_name") or node.get("node_name") or node.get("name"),
-                    "uploaded",
-                    report_html_path,
-                    int(session.get("sample_count") or 0),
-                    dumps_json(detail.get("summary") or {}),
-                    dumps_json(detail.get("metrics") or {}),
-                    dumps_json(detail.get("metric_gaps") or {}),
-                    dumps_json(detail.get("metric_states") or {}),
-                    dumps_json(detail.get("logs") or []),
-                    dumps_json(detail.get("alerts") or []),
-                    utc_now_iso(),
-                ),
             )
             self._conn.commit()
 
@@ -689,10 +465,7 @@ class Database:
             "started_at": fmt(row["started_at"]),
             "ended_at": fmt(row["ended_at"]),
             "error_message": row["error_message"],
-            "node_id": row["node_id"] if "node_id" in row.keys() else None,
-            "node_name": row["node_name"] if "node_name" in row.keys() else None,
-            "source_type": row["source_type"] if "source_type" in row.keys() else "local",
-            "report_html_path": row["report_html_path"] if "report_html_path" in row.keys() else None,
+            "report_html_path": row["report_html_path"],
             "sample_count": int(row["sample_count"] if "sample_count" in row.keys() and row["sample_count"] is not None else 0),
         }
 
@@ -812,23 +585,17 @@ class Database:
                 """,
                 (session_id, limit),
             ).fetchall()
-            if rows:
-                return [
-                    {
-                        "session_id": row["session_id"],
-                        "ts": row["ts"],
-                        "source": row["source"],
-                        "level": row["level"],
-                        "message": row["message"],
-                        "payload": loads_json(row["payload_json"], {}),
-                    }
-                    for row in rows
-                ]
-            snapshot = self._conn.execute(
-                "SELECT logs_snapshot_json FROM sessions WHERE id=?",
-                (session_id,),
-            ).fetchone()
-            return loads_json(snapshot["logs_snapshot_json"], []) if snapshot else []
+            return [
+                {
+                    "session_id": row["session_id"],
+                    "ts": row["ts"],
+                    "source": row["source"],
+                    "level": row["level"],
+                    "message": row["message"],
+                    "payload": loads_json(row["payload_json"], {}),
+                }
+                for row in rows
+            ]
 
     def list_metric_stream_events(self, session_id: str) -> list[dict[str, Any]]:
         self.flush()
@@ -854,23 +621,6 @@ class Database:
             for row in rows
         ]
 
-    def metric_chart_snapshot(self, session_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
-        with self._lock:
-            row = self._conn.execute(
-                """
-                SELECT metric_gaps_snapshot_json, metric_states_snapshot_json
-                FROM sessions
-                WHERE id=?
-                """,
-                (session_id,),
-            ).fetchone()
-        if not row:
-            return {}, {}
-        return (
-            loads_json(row["metric_gaps_snapshot_json"], {}),
-            loads_json(row["metric_states_snapshot_json"], {}),
-        )
-
     def list_alerts(self, session_id: str) -> list[dict[str, Any]]:
         self.flush()
         with self._lock:
@@ -883,23 +633,17 @@ class Database:
                 """,
                 (session_id,),
             ).fetchall()
-            if rows:
-                return [
-                    {
-                        "session_id": row["session_id"],
-                        "ts": row["ts"],
-                        "level": row["level"],
-                        "metric_name": row["metric_name"],
-                        "message": row["message"],
-                        "payload": loads_json(row["payload_json"], {}),
-                    }
-                    for row in rows
-                ]
-            snapshot = self._conn.execute(
-                "SELECT alerts_snapshot_json FROM sessions WHERE id=?",
-                (session_id,),
-            ).fetchone()
-            return loads_json(snapshot["alerts_snapshot_json"], []) if snapshot else []
+            return [
+                {
+                    "session_id": row["session_id"],
+                    "ts": row["ts"],
+                    "level": row["level"],
+                    "metric_name": row["metric_name"],
+                    "message": row["message"],
+                    "payload": loads_json(row["payload_json"], {}),
+                }
+                for row in rows
+            ]
 
     def list_artifacts(self, session_id: str) -> list[dict[str, Any]]:
         self.flush()
@@ -938,21 +682,15 @@ class Database:
                 """,
                 (session_id,),
             ).fetchall()
-            if rows:
-                return {
-                    row["metric_name"]: {
-                        "count": int(row["count"]),
-                        "min": row["min_value"],
-                        "max": row["max_value"],
-                        "avg": row["avg_value"],
-                    }
-                    for row in rows
+            return {
+                row["metric_name"]: {
+                    "count": int(row["count"]),
+                    "min": row["min_value"],
+                    "max": row["max_value"],
+                    "avg": row["avg_value"],
                 }
-            snapshot = self._conn.execute(
-                "SELECT summary_json FROM sessions WHERE id=?",
-                (session_id,),
-            ).fetchone()
-        return loads_json(snapshot["summary_json"], {}) if snapshot else {}
+                for row in rows
+            }
 
     def metric_series(self, session_id: str, limit_per_metric: int | None = None, *, slim: bool = False) -> dict[str, list[dict[str, Any]]]:
         self.flush()
@@ -990,14 +728,6 @@ class Database:
                     """,
                     (session_id, limit_per_metric),
                 ).fetchall()
-        if not rows:
-            with self._lock:
-                snapshot = self._conn.execute(
-                    "SELECT metrics_snapshot_json FROM sessions WHERE id=?",
-                    (session_id,),
-                ).fetchone()
-            return loads_json(snapshot["metrics_snapshot_json"], {}) if snapshot else {}
-
         grouped: dict[str, list[dict[str, Any]]] = {}
         if slim:
             for row in rows:
@@ -1021,29 +751,6 @@ class Database:
                     }
                 )
         return grouped
-
-    _SNAPSHOT_COLUMNS = (
-        "summary_json",
-        "metrics_snapshot_json",
-        "metric_gaps_snapshot_json",
-        "metric_states_snapshot_json",
-        "logs_snapshot_json",
-        "alerts_snapshot_json",
-    )
-
-    def has_session_snapshot(self, session_id: str) -> bool:
-        with self._lock:
-            row = self._conn.execute(
-                """
-                SELECT summary_json, metrics_snapshot_json, metric_gaps_snapshot_json, metric_states_snapshot_json, logs_snapshot_json, alerts_snapshot_json
-                FROM sessions
-                WHERE id=?
-                """,
-                (session_id,),
-            ).fetchone()
-        if not row:
-            return False
-        return any(bool(row[col]) for col in self._SNAPSHOT_COLUMNS)
 
     def get_session_report_path(self, session_id: str) -> str | None:
         with self._lock:

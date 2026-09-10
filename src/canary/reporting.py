@@ -253,11 +253,16 @@ class ReportRenderer:
             metric_series,
             db.list_metric_stream_events(session_id),
         )
-        ordered_metrics = ordered_metric_names(session.get("metrics"), summary.keys())
+        # A known unavailable or failed metric belongs in the document even when no fake
+        # NULL samples were written; otherwise its diagnostic disappears on export.
+        report_metric_names = set(summary) | {
+            name for name, state in metric_states.items() if state["state"] in {"unavailable", "failed"}
+        }
+        ordered_metrics = ordered_metric_names(session.get("metrics"), report_metric_names)
         report_metrics = []
         for metric_name in ordered_metrics:
             unit = metric_unit(metric_name)
-            stats = summary[metric_name]
+            stats = summary.get(metric_name, {"count": 0, "min": None, "max": None, "avg": None})
             chart = self._chart(
                 metric_series.get(metric_name, []),
                 session,

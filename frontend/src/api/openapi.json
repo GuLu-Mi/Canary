@@ -34,6 +34,7 @@
             "type": "string"
           },
           "raw": {
+            "additionalProperties": true,
             "title": "Raw",
             "type": "object"
           },
@@ -65,106 +66,6 @@
           "name"
         ],
         "title": "AppInfo",
-        "type": "object"
-      },
-      "CollectorNodeHeartbeat": {
-        "properties": {
-          "adapter_mode": {
-            "title": "Adapter Mode",
-            "type": "string"
-          },
-          "device_count": {
-            "default": 0,
-            "title": "Device Count",
-            "type": "integer"
-          },
-          "host_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Host Name"
-          },
-          "last_seen_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Last Seen At"
-          },
-          "node_id": {
-            "title": "Node Id",
-            "type": "string"
-          },
-          "node_name": {
-            "title": "Node Name",
-            "type": "string"
-          },
-          "raw": {
-            "title": "Raw",
-            "type": "object"
-          },
-          "role": {
-            "title": "Role",
-            "type": "string"
-          },
-          "running_session_count": {
-            "default": 0,
-            "title": "Running Session Count",
-            "type": "integer"
-          },
-          "status": {
-            "default": "online",
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "node_id",
-          "node_name",
-          "role",
-          "adapter_mode"
-        ],
-        "title": "CollectorNodeHeartbeat",
-        "type": "object"
-      },
-      "CollectorOkResponse": {
-        "properties": {
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "title": "CollectorOkResponse",
-        "type": "object"
-      },
-      "CollectorReportResponse": {
-        "properties": {
-          "ok": {
-            "title": "Ok",
-            "type": "boolean"
-          },
-          "session_id": {
-            "title": "Session Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "ok",
-          "session_id"
-        ],
-        "title": "CollectorReportResponse",
         "type": "object"
       },
       "CompareSessionResponse": {
@@ -220,10 +121,6 @@
             "title": "App Name",
             "type": "string"
           },
-          "collection_enabled": {
-            "title": "Collection Enabled",
-            "type": "boolean"
-          },
           "default_metrics": {
             "items": {
               "type": "string"
@@ -231,25 +128,20 @@
             "title": "Default Metrics",
             "type": "array"
           },
-          "node_id": {
-            "title": "Node Id",
-            "type": "string"
-          },
-          "node_name": {
-            "title": "Node Name",
-            "type": "string"
-          },
-          "role": {
-            "title": "Role",
-            "type": "string"
-          },
           "session_heartbeat_interval_sec": {
             "title": "Session Heartbeat Interval Sec",
             "type": "integer"
           },
-          "show_nodes": {
-            "title": "Show Nodes",
-            "type": "boolean"
+          "tunneld_command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tunneld Command"
           },
           "tunneld_running": {
             "title": "Tunneld Running",
@@ -258,13 +150,8 @@
         },
         "required": [
           "app_name",
-          "role",
-          "node_id",
-          "node_name",
           "adapter_mode",
           "tunneld_running",
-          "collection_enabled",
-          "show_nodes",
           "default_metrics",
           "session_heartbeat_interval_sec"
         ],
@@ -374,6 +261,7 @@
             "title": "Product Version"
           },
           "raw": {
+            "additionalProperties": true,
             "title": "Raw",
             "type": "object"
           },
@@ -408,21 +296,9 @@
             "title": "Adapter Mode",
             "type": "string"
           },
-          "collection_enabled": {
-            "title": "Collection Enabled",
-            "type": "boolean"
-          },
-          "node_id": {
-            "title": "Node Id",
-            "type": "string"
-          },
           "ok": {
             "title": "Ok",
             "type": "boolean"
-          },
-          "role": {
-            "title": "Role",
-            "type": "string"
           },
           "tunneld_running": {
             "title": "Tunneld Running",
@@ -431,11 +307,8 @@
         },
         "required": [
           "ok",
-          "role",
-          "node_id",
           "adapter_mode",
-          "tunneld_running",
-          "collection_enabled"
+          "tunneld_running"
         ],
         "title": "HealthResponse",
         "type": "object"
@@ -620,6 +493,7 @@
         "properties": {
           "alerts": {
             "items": {
+              "additionalProperties": true,
               "type": "object"
             },
             "title": "Alerts",
@@ -631,6 +505,7 @@
           },
           "logs": {
             "items": {
+              "additionalProperties": true,
               "type": "object"
             },
             "title": "Logs",
@@ -656,6 +531,7 @@
           "metrics": {
             "additionalProperties": {
               "items": {
+                "additionalProperties": true,
                 "type": "object"
               },
               "type": "array"
@@ -667,6 +543,7 @@
             "$ref": "#/components/schemas/SessionSummary"
           },
           "summary": {
+            "additionalProperties": true,
             "title": "Summary",
             "type": "object"
           }
@@ -712,57 +589,6 @@
           "id"
         ],
         "title": "SessionIdResponse",
-        "type": "object"
-      },
-      "SessionSnapshot": {
-        "properties": {
-          "alerts": {
-            "items": {
-              "type": "object"
-            },
-            "title": "Alerts",
-            "type": "array"
-          },
-          "logs": {
-            "items": {
-              "type": "object"
-            },
-            "title": "Logs",
-            "type": "array"
-          },
-          "metric_gaps": {
-            "additionalProperties": {
-              "items": {
-                "$ref": "#/components/schemas/MetricGap"
-              },
-              "type": "array"
-            },
-            "title": "Metric Gaps",
-            "type": "object"
-          },
-          "metric_states": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/MetricCollectionState"
-            },
-            "title": "Metric States",
-            "type": "object"
-          },
-          "metrics": {
-            "additionalProperties": {
-              "items": {
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "title": "Metrics",
-            "type": "object"
-          },
-          "summary": {
-            "title": "Summary",
-            "type": "object"
-          }
-        },
-        "title": "SessionSnapshot",
         "type": "object"
       },
       "SessionSummary": {
@@ -826,28 +652,6 @@
             "title": "Metrics",
             "type": "array"
           },
-          "node_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Node Id"
-          },
-          "node_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Node Name"
-          },
           "pid": {
             "anyOf": [
               {
@@ -878,17 +682,6 @@
           "session_name": {
             "title": "Session Name",
             "type": "string"
-          },
-          "source_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Type"
           },
           "started_at": {
             "anyOf": [
@@ -929,31 +722,6 @@
         "title": "SessionSummary",
         "type": "object"
       },
-      "SharedSessionUploadRequest": {
-        "properties": {
-          "detail": {
-            "$ref": "#/components/schemas/SessionSnapshot"
-          },
-          "node": {
-            "$ref": "#/components/schemas/CollectorNodeHeartbeat"
-          },
-          "report_html": {
-            "title": "Report Html",
-            "type": "string"
-          },
-          "session": {
-            "$ref": "#/components/schemas/SessionSummary"
-          }
-        },
-        "required": [
-          "node",
-          "session",
-          "detail",
-          "report_html"
-        ],
-        "title": "SharedSessionUploadRequest",
-        "type": "object"
-      },
       "TunnelStartResponse": {
         "properties": {
           "started": {
@@ -969,6 +737,13 @@
       },
       "ValidationError": {
         "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
@@ -1024,118 +799,6 @@
           }
         },
         "summary": "Bootstrap"
-      }
-    },
-    "/api/collector/heartbeat": {
-      "post": {
-        "operationId": "collector_heartbeat_api_collector_heartbeat_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-agent-token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CollectorNodeHeartbeat"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectorOkResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Collector Heartbeat"
-      }
-    },
-    "/api/collector/reports": {
-      "post": {
-        "operationId": "collector_reports_api_collector_reports_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-agent-token",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Agent-Token"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SharedSessionUploadRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CollectorReportResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Collector Reports"
       }
     },
     "/api/compare": {
@@ -1267,28 +930,6 @@
           }
         },
         "summary": "Health"
-      }
-    },
-    "/api/nodes": {
-      "get": {
-        "operationId": "list_nodes_api_nodes_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/CollectorNodeHeartbeat"
-                  },
-                  "title": "Response List Nodes Api Nodes Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Nodes"
       }
     },
     "/api/reports/sessions": {
@@ -1591,6 +1232,16 @@
             "schema": {
               "title": "Session Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "download",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Download",
+              "type": "boolean"
             }
           }
         ],

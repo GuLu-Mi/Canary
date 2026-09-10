@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from canary.settings import DEFAULT_BASE_DIR, Settings
 from helpers import env_vars
@@ -29,20 +30,6 @@ class SettingsTests(unittest.TestCase):
                 settings = Settings.from_env(Path(temp_dir))
             self.assertTrue(settings.mock_mode)
 
-    def test_role_from_env(self):
-        """Set CANARY_ROLE=collector, verify settings.role is 'collector'."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with env_vars(CANARY_ROLE="collector"):
-                settings = Settings.from_env(Path(temp_dir))
-            self.assertEqual(settings.role, "collector")
-
-    def test_invalid_role_defaults_to_standalone(self):
-        """Set CANARY_ROLE=invalid, verify settings.role is 'standalone'."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with env_vars(CANARY_ROLE="invalid"):
-                settings = Settings.from_env(Path(temp_dir))
-            self.assertEqual(settings.role, "standalone")
-
     def test_api_token_from_env(self):
         """Set CANARY_API_TOKEN=secret, verify settings.api_token is 'secret'."""
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -61,3 +48,18 @@ class SettingsTests(unittest.TestCase):
             finally:
                 if old is not None:
                     os.environ["CANARY_API_TOKEN"] = old
+
+    def test_dotenv_provides_local_settings(self):
+        with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ, {}, clear=True):
+            root = Path(temp_dir)
+            (root / ".env").write_text("CANARY_PORT=8123\nCANARY_MOCK=1\n", encoding="utf-8")
+            settings = Settings.from_env(root)
+            self.assertEqual(settings.port, 8123)
+            self.assertTrue(settings.mock_mode)
+            self.assertEqual(settings.host, "127.0.0.1")
+
+    def test_environment_overrides_dotenv(self):
+        with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ, {"CANARY_PORT": "8124"}, clear=True):
+            root = Path(temp_dir)
+            (root / ".env").write_text("CANARY_PORT=8123\n", encoding="utf-8")
+            self.assertEqual(Settings.from_env(root).port, 8124)

@@ -1,118 +1,308 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-palette="ivory">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>{{ session.session_name }}</title>
     <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; background: #f5f6f8; color: #17202a; }
-      .wrap { max-width: 1100px; margin: 0 auto; padding: 32px 20px 48px; }
-      .hero { background: linear-gradient(135deg, #0f6cbd, #0e3c66); color: white; border-radius: 24px; padding: 28px; }
-      h1, h2, h3 { margin: 0; }
-      .muted { opacity: 0.8; margin-top: 8px; }
-      .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 24px 0; }
-      .card { background: white; border-radius: 18px; padding: 18px; box-shadow: 0 12px 32px rgba(15, 39, 68, 0.08); }
-      .chart-card { padding: 20px; }
-      .chart-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
-      .headline-group { min-width: 0; }
-      .metric { font-size: 28px; font-weight: 700; margin-top: 10px; }
-      .chart-meta { color: #60758b; font-size: 13px; text-align: right; }
-      .list { background: white; border-radius: 18px; padding: 18px; margin-top: 20px; box-shadow: 0 12px 32px rgba(15, 39, 68, 0.08); }
-      .log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; padding: 6px 0; border-bottom: 1px solid #eef2f7; }
-      .row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid #eef2f7; }
-      .row span:last-child { text-align: right; overflow-wrap: anywhere; }
-      .chip { display: inline-block; padding: 4px 10px; border-radius: 999px; background: #e9f2ff; color: #0f6cbd; font-size: 12px; }
-      .report-echart { width: 100%; height: 310px; display: block; margin: 6px 0 10px; border-radius: 8px; background: #f7fbff; }
-      .empty-chart { color: #7b8da2; font-size: 13px; padding: 24px 0 8px; }
+      :root {
+        color-scheme: light;
+        --cs-paper: #f5f1e9; --cs-surface: #fcf9f3; --cs-rail: #eae3d7;
+        --cs-ink: #36322e; --cs-muted: #655c52; --cs-line: #d9d1c5;
+        --cs-tint: #e9decb; --cs-accent: #745635; --cs-accent-ink: #ffffff;
+        --cs-canvas: #faf7f0; --cs-track: #f0eadf; --cs-grid: #ded5c7;
+        --cs-cpu: #826299; --cs-memory: #347b72; --cs-fps: #9b6b2c; --cs-network: #4e76a3;
+        --cs-red: #ae4944; --cs-red-ink: #ffffff; --cs-ok: #3f7157;
+        --cs-plot-text: var(--cs-muted); --cs-plot-ink: var(--cs-ink);
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--cs-paper); color: var(--cs-ink); font: 15px/1.5 Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; }
+      button, select { font: inherit; }
+      button, summary, select { cursor: pointer; }
+      button, select { color: var(--cs-ink); background: var(--cs-surface); border: 1px solid var(--cs-line); border-radius: 8px; min-height: 36px; padding: 6px 10px; }
+      :focus-visible { outline: 2px solid var(--cs-accent); outline-offset: 4px; }
+      h1, h2, h3, p, dl, dd { margin: 0; }
+      .wrap { max-width: 1280px; margin: 0 auto; padding: 0 40px 32px; }
+      .chrome { min-height: 78px; display: flex; align-items: center; justify-content: space-between; gap: 18px; border-bottom: 1px solid var(--cs-line); }
+      .wordmark { font-size: 18px; font-weight: 600; letter-spacing: -.5px; white-space: nowrap; }
+      .wordmark span { font-size: 13px; font-weight: 400; color: var(--cs-muted); margin-left: 7px; }
+      .appearance { display: flex; align-items: center; gap: 10px; color: var(--cs-muted); font-size: 14px; }
+      .hero { padding: 38px 0 30px; }
+      .eyebrow { color: var(--cs-muted); font-size: 12px; letter-spacing: 1.8px; }
+      .session-heading { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin: 10px 0 24px; }
+      h1 { font-size: clamp(26px, 3.2vw, 40px); line-height: 1.25; font-weight: 500; letter-spacing: -1.2px; overflow-wrap: anywhere; }
+      .status { color: var(--cs-ok); font-size: 14px; white-space: nowrap; }
+      .status[data-status="error"], .failure, .alert-count { color: var(--cs-red); }
+      .metadata { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px; }
+      dt, .muted { color: var(--cs-muted); }
+      .metadata dt { margin-bottom: 5px; font-size: 13px; }
+      .metadata dd { font-size: 14px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+      .failure { margin-top: 20px; padding-left: 12px; border-left: 2px solid var(--cs-red); overflow-wrap: anywhere; }
+      .performance { background: var(--cs-canvas); border: 1px solid var(--cs-grid); border-radius: 12px; }
+      .performance-head, .performance-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 22px; }
+      .performance-head { border-bottom: 1px solid var(--cs-grid); }
+      .performance-head h2 { font-size: 17px; font-weight: 500; }
+      .performance-head p, .performance-foot { font-size: 13px; color: var(--cs-plot-text); }
+      .track { --metric-color: var(--cs-accent); display: grid; grid-template-columns: 208px minmax(0, 1fr); border-bottom: 1px solid var(--cs-grid); break-inside: avoid; }
+      .track[data-metric="cpu_usage"] { --metric-color: var(--cs-cpu); }
+      .track[data-metric="phys_footprint_mb"], .track[data-metric="resident_size_mb"] { --metric-color: var(--cs-memory); }
+      .track[data-metric="app_fps"], .track[data-metric="app_energy_impact"] { --metric-color: var(--cs-fps); }
+      .track[data-metric="app_network_kbps"], .track[data-metric="battery_temp_c"] { --metric-color: var(--cs-network); }
+      .track-readout { min-width: 0; padding: 23px 22px; border-right: 1px solid var(--cs-grid); }
+      .track-readout h3 { font-size: 14px; font-weight: 500; }
+      .track-readout h3::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--metric-color); }
+      .metric { font-size: 30px; font-weight: 500; letter-spacing: -.8px; line-height: 1.3; margin-top: 10px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+      .headline-caption { color: var(--cs-plot-text); font-size: 13px; margin-top: 3px; }
+      .track-stats { margin-top: 18px; font-size: 13px; font-variant-numeric: tabular-nums; }
+      .track-stats div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+      .track-stats dd { text-align: right; overflow-wrap: anywhere; }
+      .track-plot { min-width: 0; padding: 12px 12px 6px; }
+      .report-echart { width: 100%; height: 246px; display: block; }
+      .report-print-chart { display: none; }
+      .empty-chart { color: var(--cs-plot-text); font-size: 13px; padding: 30px 14px; }
+      .empty-report { padding: 32px 22px; }
+      .empty-report p { margin-top: 10px; }
+      .events { margin-top: 24px; border-top: 1px solid var(--cs-line); border-bottom: 1px solid var(--cs-line); }
+      .events > summary { padding: 19px 0; font-size: 15px; }
+      .event-counts { float: right; display: flex; gap: 18px; font-size: 13px; color: var(--cs-muted); }
+      .event-content { padding-bottom: 20px; }
+      .event-section + .event-section { margin-top: 26px; }
+      .event-section h3 { font-size: 14px; font-weight: 500; margin-bottom: 8px; }
+      .event-row { display: grid; grid-template-columns: 175px 125px minmax(0, 1fr); gap: 18px; font-size: 14px; padding: 10px 0; border-bottom: 1px solid var(--cs-line); overflow-wrap: anywhere; }
+      .event-row time, .event-source { color: var(--cs-muted); font-variant-numeric: tabular-nums; }
+      .event-row[data-level="ERROR"] .event-source, .event-row[data-level="WARNING"] .event-source { color: var(--cs-red); }
+      .log-message { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+      .footer { display: flex; justify-content: space-between; gap: 16px; padding-top: 20px; font-size: 13px; color: var(--cs-muted); }
       @media (max-width: 720px) {
-        .wrap { padding: 20px 14px 40px; }
-        .chart-card { padding: 16px; }
-        .report-echart { height: 280px; }
-        .chart-meta { text-align: left; }
+        .wrap { padding: 0 20px 26px; }
+        .chrome { min-height: 70px; flex-wrap: wrap; padding: 15px 0; }
+        .hero { padding-top: 27px; }
+        .metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+        .track { grid-template-columns: minmax(0, 1fr); }
+        .track-readout { padding: 18px 18px 8px; border-right: 0; }
+        .track-stats { display: flex; flex-wrap: wrap; gap: 5px 18px; margin-top: 9px; }
+        .track-stats div { gap: 8px; }
+        .metric { font-size: 27px; margin-top: 7px; }
+        .track-plot { padding: 0 3px 8px; }
+        .report-echart { height: 230px; }
+        .performance-head, .performance-foot { padding: 14px 18px; }
+        .event-row { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px; }
+        .event-row > :last-child { grid-column: 1 / -1; }
+        .event-counts { gap: 8px; font-size: 12px; }
+        .appearance { gap: 6px; }
+        .print-button { display: none; }
+        .footer { flex-wrap: wrap; }
+      }
+      @media print {
+        @page { margin: 12mm; }
+        :root { color-scheme: light !important; --cs-paper: #ffffff !important; --cs-ink: #303741 !important; --cs-muted: #596572 !important; --cs-line: #d4dae2 !important; --cs-canvas: #ffffff !important; --cs-grid: #d7dde7 !important; --cs-cpu: #7861a8 !important; --cs-memory: #287d78 !important; --cs-fps: #986626 !important; --cs-network: #426fa5 !important; --cs-red: #b4484c !important; --cs-ok: #356f56 !important; }
+        body { font-size: 14px; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+        .wrap { width: 100%; max-width: none; padding: 0; }
+        .chrome { min-height: 38px; }
+        .appearance, .performance-foot, .footer { display: none; }
+        .hero { padding: 22px 0; }
+        h1 { font-size: 27px; }
+        .metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+        .performance { border-radius: 0; }
+        .track { grid-template-columns: 175px minmax(0, 1fr); }
+        .track-readout { padding: 16px; border-right: 1px solid var(--cs-grid); }
+        .track-stats { display: block; margin-top: 12px; }
+        .track-plot { padding: 12px 12px 6px; }
+        .report-echart { display: none; }
+        .report-print-chart { display: block; width: 100%; }
+        .report-print-chart svg { display: block; width: 100%; height: auto; }
+        .event-section h3, .events > summary { break-after: avoid; }
+        .event-row { break-inside: avoid; }
+        .events { border-bottom: 0; }
       }
     </style>
   </head>
   <body>
     <div class="wrap">
-      <section class="hero">
-        <div class="chip">{{ status_label }}</div>
-        <h1>{{ session.session_name }}</h1>
-        <p class="muted">
-          设备：{{ session.device_udid }} | 应用：{{ session.bundle_id or "-" }} | 开始时间：{{ session.started_at or "-" }} | 结束时间：{{ session.ended_at or "-" }}
-        </p>
+      <header class="chrome">
+        <div class="wordmark">Canary<span>/ 性能报告</span></div>
+        <div class="appearance">
+          <label for="report-palette">外观</label>
+          <select id="report-palette">
+            <option value="white">柔白</option>
+            <option value="ivory" selected>暖米</option>
+            <option value="sage">鼠尾草</option>
+            <option value="mist">雾蓝</option>
+            <option value="graphite">石墨</option>
+            <option value="system">跟随系统</option>
+          </select>
+          <button type="button" class="print-button" id="report-print">打印报告</button>
+        </div>
+      </header>
+      <main>
+      <section class="hero" aria-labelledby="session-title">
+        <p class="eyebrow">SESSION REPORT / 会话报告</p>
+        <div class="session-heading">
+          <h1 id="session-title">{{ session.session_name }}</h1>
+          <span class="status" data-status="{{ session.status }}">{{ status_label }}</span>
+        </div>
+        <dl class="metadata">
+          <div><dt>设备</dt><dd>{{ session.device_udid }}</dd></div>
+          <div><dt>应用</dt><dd>{{ session.bundle_id or "-" }}</dd></div>
+          <div><dt>开始时间</dt><dd>{{ session.started_at or "-" }}</dd></div>
+          <div><dt>结束时间</dt><dd>{{ session.ended_at or "-" }}</dd></div>
+        </dl>
+        {% if session.error_message %}<p class="failure">{{ session.error_message }}</p>{% endif %}
       </section>
 
-      <section class="grid">
+      <section class="performance" aria-labelledby="performance-heading">
+        <div class="performance-head">
+          <h2 id="performance-heading">性能轨道</h2>
+          <p>{{ report_metrics | length }} 项指标 · 运行时间</p>
+        </div>
         {% if report_metrics %}
           {% for item in report_metrics %}
-            <div class="card chart-card">
-              <div class="chart-card-head">
-                <div class="headline-group">
-                  <strong>{{ item.label }}</strong>
-                  <div class="metric">{{ item.headline_value }}</div>
-                  <div class="muted">{{ item.headline_caption }}</div>
-                </div>
-                <div class="chart-meta">{{ item.chart.summary_text }}</div>
+            <section class="track" data-metric="{{ item.metric_name }}" aria-labelledby="metric-heading-{{ loop.index0 }}">
+              <div class="track-readout">
+                <h3 id="metric-heading-{{ loop.index0 }}">{{ item.label }}</h3>
+                <div class="metric">{{ item.headline_value }}</div>
+                <p class="headline-caption">{{ item.headline_caption }}</p>
+                <dl class="track-stats">
+                  <div><dt>峰值</dt><dd>{{ item.max_text }}</dd></div>
+                  <div><dt>最低</dt><dd>{{ item.min_text }}</dd></div>
+                  <div><dt>采样点</dt><dd>{{ item.stats.count }}</dd></div>
+                </dl>
               </div>
-              {% if item.chart.has_data %}
-                <div class="report-echart" id="report-chart-{{ loop.index0 }}"></div>
-                <script type="application/json" class="report-chart-payload" data-target="report-chart-{{ loop.index0 }}">{{ item.chart_payload | tojson }}</script>
-              {% else %}
-                <div class="empty-chart">暂无折线数据</div>
-              {% endif %}
-              <div class="row"><span>Max</span><span>{{ item.max_text }}</span></div>
-              <div class="row"><span>Min</span><span>{{ item.min_text }}</span></div>
-              {% if item.metric_name != "app_energy_impact" %}
-                <div class="row"><span>avg</span><span>{{ item.avg_text }}</span></div>
-              {% endif %}
-              <div class="row"><span>采样点</span><span>{{ item.stats.count }}</span></div>
-            </div>
+              <div class="track-plot">
+                {% if item.chart.has_data %}
+                  <div class="report-echart" id="report-chart-{{ loop.index0 }}" role="img" aria-label="{{ item.label }}；{{ item.headline_caption }} {{ item.headline_value }}；{{ item.chart.summary_text }}"></div>
+                  <script type="application/json" class="report-chart-payload" data-target="report-chart-{{ loop.index0 }}" data-metric="{{ item.metric_name }}">{{ item.chart_payload | tojson }}</script>
+                {% else %}
+                  <div class="empty-chart">{% if item.chart_payload.state and item.chart_payload.state.state in ["unavailable", "failed"] %}{{ item.chart_payload.state.message or "设备未提供此指标的数据" }}{% else %}本次采集没有可用数据{% endif %}</div>
+                {% endif %}
+              </div>
+            </section>
           {% endfor %}
+          <div class="performance-foot"><span>滚轮翻页 · Option / Alt + 滚轮缩放 · 每项指标独立调整</span><span>阴影表示采样缺口 · 耗电单位为分</span></div>
         {% else %}
-          <div class="card">
+          <div class="empty-report">
             <strong>暂无可展示的指标采样</strong>
             <p class="muted">
                这次会话没有写入任何数值型采样。若已勾选 CPU、内存、网络、屏幕帧率或耗电，请优先查看下面的诊断信息和最近日志。
             </p>
-            <div class="row"><span>已选采集项</span><span>{{ (session.metrics or []) | join(" / ") or "-" }}</span></div>
+            <p class="muted">已选采集项：{{ (session.metrics or []) | join(" / ") or "-" }}</p>
           </div>
         {% endif %}
       </section>
 
-      {% if platform_issues %}
-        <section class="list">
-          <h2>诊断信息</h2>
-          {% for issue in platform_issues[-10:] %}
-            <div class="row"><span>{{ issue.level }}</span><span>{{ issue.message }}</span></div>
-          {% endfor %}
+      <details class="events" id="report-events" {% if alerts or platform_issues or session.error_message %}open{% endif %}>
+        <summary id="report-events-heading">会话事件 <span class="event-counts"><span {% if alerts %}class="alert-count"{% endif %}>{{ alerts | length }} 条告警</span><span>{{ logs | length }} 条日志</span></span></summary>
+        <div class="event-content">
+        {% if platform_issues %}
+          <section class="event-section">
+            <h3>诊断信息</h3>
+            {% for issue in platform_issues[-10:] %}
+              <div class="event-row" data-level="{{ issue.level }}"><time>{{ issue.ts }}</time><span class="event-source">{{ issue.level }}</span><span>{{ issue.message }}</span></div>
+            {% endfor %}
+          </section>
+        {% endif %}
+        <section class="event-section">
+          <h3>告警</h3>
+          {% if alerts %}
+            {% for alert in alerts %}
+              <div class="event-row"><time>{{ alert.ts }}</time><span class="event-source">{{ alert.metric_label }}</span><span>{{ alert.message }}</span></div>
+            {% endfor %}
+          {% else %}
+            <p class="muted">没有告警</p>
+          {% endif %}
         </section>
-      {% endif %}
-
-      <section class="list">
-        <h2>告警</h2>
-        {% if alerts %}
-          {% for alert in alerts %}
-            <div class="row"><span>{{ alert.metric_label }}</span><span>{{ alert.message }}</span></div>
-          {% endfor %}
-        {% else %}
-          <p class="muted">没有告警</p>
-        {% endif %}
-      </section>
-
-      <section class="list">
-        <h2>最近日志</h2>
-        {% if logs %}
-          {% for log in logs[-80:] %}
-            <div class="log">{{ log.ts }} [{{ log.source }}] {{ log.message }}</div>
-          {% endfor %}
-        {% else %}
-          <p class="muted">没有日志</p>
-        {% endif %}
-      </section>
+        <section class="event-section">
+          <h3>最近日志{% if logs | length > 80 %} · 显示最近 80 条{% endif %}</h3>
+          {% if logs %}
+            {% for log in logs[-80:] %}
+              <div class="event-row" data-level="{{ log.level }}"><time>{{ log.ts }}</time><span class="event-source">{{ log.source }} / {{ log.level }}</span><span class="log-message">{{ log.message }}</span></div>
+            {% endfor %}
+          {% else %}
+            <p class="muted">没有日志</p>
+          {% endif %}
+        </section>
+        </div>
+      </details>
+      </main>
+      <footer class="footer"><span>Canary · 导出报告</span><span>图表与数据已包含在此文件中，可离线查看</span></footer>
     </div>
     <script>{{ echarts_runtime | safe }}</script>
     <script>
       (() => {
+        const palettes = {
+          white: { scheme: "light", paper: "#f4f5f7", surface: "#fbfcfd", rail: "#e8ebf0", ink: "#303741", muted: "#596572", line: "#d4dae2", tint: "#e0e6f1", accent: "#485d88", accentInk: "#ffffff", canvas: "#f9fafc", track: "#edf0f5", grid: "#d7dde7", cpu: "#7861a8", memory: "#287d78", fps: "#986626", network: "#426fa5", red: "#b4484c", redInk: "#ffffff", ok: "#356f56" },
+          ivory: { scheme: "light", paper: "#f5f1e9", surface: "#fcf9f3", rail: "#eae3d7", ink: "#36322e", muted: "#655c52", line: "#d9d1c5", tint: "#e9decb", accent: "#745635", accentInk: "#ffffff", canvas: "#faf7f0", track: "#f0eadf", grid: "#ded5c7", cpu: "#826299", memory: "#347b72", fps: "#9b6b2c", network: "#4e76a3", red: "#ae4944", redInk: "#ffffff", ok: "#3f7157" },
+          sage: { scheme: "light", paper: "#eff3ed", surface: "#f8faf5", rail: "#e0e8dc", ink: "#303b31", muted: "#566551", line: "#cfd9ca", tint: "#dce7d6", accent: "#42643e", accentInk: "#ffffff", canvas: "#f5f8f1", track: "#e8eee3", grid: "#d1dbcb", cpu: "#7e66a4", memory: "#2e7764", fps: "#906622", network: "#456f96", red: "#ad4a46", redInk: "#ffffff", ok: "#426d44" },
+          mist: { scheme: "light", paper: "#eef3f7", surface: "#f7fafc", rail: "#dfe8f0", ink: "#2f3d49", muted: "#516271", line: "#ccd8e2", tint: "#dbe7f0", accent: "#3e617b", accentInk: "#ffffff", canvas: "#f4f8fb", track: "#e7eff5", grid: "#cfdae5", cpu: "#7a61a4", memory: "#2c7979", fps: "#95652b", network: "#3f70a2", red: "#b04850", redInk: "#ffffff", ok: "#3a705d" },
+          graphite: { scheme: "dark", paper: "#252830", surface: "#2e323c", rail: "#20232b", ink: "#e4e7ee", muted: "#b0b7c5", line: "#454b59", tint: "#3d4255", accent: "#beb3e5", accentInk: "#282336", canvas: "#292d36", track: "#313641", grid: "#464d5b", cpu: "#c6b6eb", memory: "#95c8bf", fps: "#d9ba8e", network: "#a8bee3", red: "#e39ca2", redInk: "#351b20", ok: "#a1cbb3" },
+        };
+        const root = document.documentElement;
+        const picker = document.getElementById("report-palette");
+        const appearance = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+        const charts = [];
+        let preference = "ivory";
+        let printing = false;
+        let activePalette = palettes.ivory;
+        const validPreference = (value) => value === "system" || Object.prototype.hasOwnProperty.call(palettes, value);
+        try {
+          const saved = localStorage.getItem("canary.theme");
+          if (validPreference(saved)) preference = saved;
+        } catch {}
+
+        function metricColor(metricName, palette) {
+          if (metricName === "cpu_usage") return palette.cpu;
+          if (["phys_footprint_mb", "resident_size_mb"].includes(metricName)) return palette.memory;
+          if (["app_fps", "app_energy_impact"].includes(metricName)) return palette.fps;
+          if (["app_network_kbps", "battery_temp_c"].includes(metricName)) return palette.network;
+          return palette.accent;
+        }
+
+        // Update only presentation options so a palette change preserves chart data and the visible time range.
+        function chartTheme(metricName, p = activePalette) {
+          const color = metricColor(metricName, p);
+          return {
+            textStyle: { color: p.ink, fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif' },
+            tooltip: {
+              backgroundColor: p.surface, borderColor: p.line, textStyle: { color: p.ink },
+              axisPointer: { lineStyle: { color: p.accent }, crossStyle: { color: p.accent }, label: { backgroundColor: p.accent, color: p.accentInk } },
+            },
+            xAxis: { axisLabel: { color: p.muted }, axisLine: { lineStyle: { color: p.grid } }, splitLine: { lineStyle: { color: p.grid } } },
+            yAxis: { axisLabel: { color: p.muted }, nameTextStyle: { color: p.muted }, axisLine: { lineStyle: { color: p.grid } }, splitLine: { lineStyle: { color: p.grid } } },
+            dataZoom: [{
+              id: "report-slider", show: true, textStyle: { color: p.muted }, borderColor: p.grid,
+              backgroundColor: p.track, fillerColor: p.tint, handleStyle: { color: p.surface, borderColor: p.accent },
+              moveHandleStyle: { color: p.accent }, dataBackground: { lineStyle: { color: p.muted }, areaStyle: { color: p.grid } },
+              selectedDataBackground: { lineStyle: { color }, areaStyle: { color: p.tint } },
+            }],
+            series: [{ lineStyle: { color }, itemStyle: { color }, markArea: { itemStyle: { color: p.tint, opacity: .6 } } }],
+          };
+        }
+
+        function applyPalette() {
+          const resolved = preference === "system" ? (appearance && appearance.matches ? "graphite" : "ivory") : preference;
+          activePalette = palettes[resolved];
+          Object.entries(activePalette).forEach(([key, value]) => {
+            if (key === "scheme") return;
+            const token = key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+            root.style.setProperty(`--cs-${token}`, value);
+          });
+          root.style.colorScheme = activePalette.scheme;
+          root.dataset.palette = resolved;
+          picker.value = preference;
+          charts.forEach(({ chart, metricName }) => chart.setOption(chartTheme(metricName)));
+        }
+
+        picker.addEventListener("change", () => {
+          if (!validPreference(picker.value)) return;
+          preference = picker.value;
+          applyPalette();
+          try { localStorage.setItem("canary.theme", preference); } catch {}
+        });
+        const onSystemAppearanceChange = () => { if (preference === "system") applyPalette(); };
+        if (appearance && appearance.addEventListener) appearance.addEventListener("change", onSystemAppearanceChange);
+        else if (appearance && appearance.addListener) appearance.addListener(onSystemAppearanceChange);
+        applyPalette();
+
         function elapsedSeconds(ts, payload) {
           const startedAt = Date.parse(payload.started_at || "");
           const value = Date.parse(ts || "");
@@ -149,7 +339,7 @@
         }
 
         function computeXAxisMax(totalDurationSec) {
-          return Math.max(60, Math.ceil(totalDurationSec / 60) * 60);
+          return totalDurationSec > 0 ? totalDurationSec : 1;
         }
 
         // 根据 ECharts 实例当前 dataZoom 状态推断 X 轴可见区间（秒），兼容 startValue/endValue 与 start/end 两种形态。
@@ -187,8 +377,8 @@
           const data = [];
           const fallbackDuration = Math.max((payload.points || []).length - 1, 1);
           (payload.points || []).forEach((point, index) => {
-            const value = Number(point.value);
-            if (!Number.isFinite(value)) return;
+            const value = point.value === null || point.value === undefined ? null : Number(point.value);
+            if (value !== null && !Number.isFinite(value)) return;
             const timeSec = elapsedSeconds(point.ts, payload);
             data.push({ order: 1, timeSec: timeSec === null ? index / fallbackDuration : timeSec, value });
           });
@@ -214,27 +404,26 @@
           const xAxisMax = computeXAxisMax(totalDurationSec);
           return {
             animation: false,
-            grid: { top: 26, right: 26, bottom: 64, left: 64 },
-            tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+            grid: { top: 20, right: 20, bottom: 60, left: 54 },
+            tooltip: { trigger: "axis", confine: true, axisPointer: { type: "cross" } },
             xAxis: {
               type: "value",
               min: 0,
               max: xAxisMax,
               interval: labelStep,
-              axisLabel: { color: "#60758b", formatter: durationLabel },
-              splitLine: { lineStyle: { color: "#eef4f9" } },
+              axisLabel: { formatter: durationLabel, hideOverlap: true, showMaxLabel: true, fontSize: 12 },
+              splitLine: { lineStyle: { type: "dashed" } },
             },
             yAxis: {
               type: "value",
-              name: payload.unit ? `数值 (${payload.unit})` : "数值",
-              nameLocation: "middle",
-              nameGap: 46,
-              axisLabel: { color: "#60758b" },
-              splitLine: { lineStyle: { color: "#dbe7f2", type: "dashed" } },
+              name: payload.unit || "数值",
+              nameGap: 7,
+              axisLabel: { fontSize: 12 },
+              splitLine: { lineStyle: { type: "dashed" } },
             },
             dataZoom: [
-              { type: "inside", xAxisIndex: 0, filterMode: "none", minValueSpan: 1 },
-              { type: "slider", xAxisIndex: 0, filterMode: "none", height: 28, bottom: 8, minValueSpan: 1 },
+              { id: "report-inside", type: "inside", xAxisIndex: 0, filterMode: "none", minValueSpan: 1, zoomOnMouseWheel: "alt", moveOnMouseWheel: false },
+              { id: "report-slider", type: "slider", xAxisIndex: 0, filterMode: "none", height: 20, bottom: 8, minValueSpan: 1 },
             ],
             series: [{
               type: "line",
@@ -242,25 +431,56 @@
               connectNulls: false,
               showSymbol: false,
               sampling: "lttb",
-              lineStyle: { color: "#0b6fbf", width: 2.4 },
-              itemStyle: { color: "#0b6fbf" },
+              lineStyle: { width: 2 },
               markArea: {
                 silent: true,
-                itemStyle: { color: "rgba(96, 117, 139, 0.14)" },
                 data: gapAreas(payload),
               },
             }],
           };
         }
 
-        document.querySelectorAll(".report-chart-payload").forEach((node) => {
+        // Screen SVGs retain pixel dimensions until ECharts resizes. Native printing can
+        // apply its paper layout after beforeprint, so prepare a separate complete vector
+        // chart with a viewBox. CSS can then fit it to either paper size without timing,
+        // clipping, or changing the user's interactive chart range.
+        function renderPrintChart({ printTarget, payload, metricName, totalDurationSec }) {
+          const chart = echarts.init(null, undefined, { renderer: "svg", ssr: true, width: 500, height: 210 });
+          try {
+            chart.setOption(chartOption(payload, totalDurationSec, pickLabelStep(totalDurationSec)));
+            chart.setOption(chartTheme(metricName, palettes.white));
+            chart.setOption({
+              grid: { top: 24, right: 28, bottom: 30, left: 48 },
+              dataZoom: [],
+              tooltip: { show: false },
+            }, { replaceMerge: ["dataZoom"] });
+            printTarget.innerHTML = chart.renderToSVGString();
+          } finally {
+            chart.dispose();
+          }
+        }
+
+        const chartPayloads = Array.from(document.querySelectorAll(".report-chart-payload"), (node) => ({
+          node, payload: JSON.parse(node.textContent || "{}"),
+        }));
+        const sharedDurationSec = Math.max(0, ...chartPayloads.map(({ payload }) => totalDurationSeconds(payload)));
+        chartPayloads.forEach(({ node, payload }) => {
           const target = document.getElementById(node.dataset.target || "");
           if (!target) return;
-          const payload = JSON.parse(node.textContent || "{}");
-          const totalDurationSec = totalDurationSeconds(payload);
+          const metricName = node.dataset.metric || "";
+          const totalDurationSec = sharedDurationSec;
           let currentInterval = pickLabelStep(totalDurationSec);
           const chart = echarts.init(target, undefined, { renderer: "svg" });
           chart.setOption(chartOption(payload, totalDurationSec, currentInterval));
+          chart.setOption(chartTheme(metricName));
+          const printTarget = document.createElement("div");
+          printTarget.className = "report-print-chart";
+          printTarget.setAttribute("role", "img");
+          printTarget.setAttribute("aria-label", target.getAttribute("aria-label") || "");
+          target.after(printTarget);
+          const entry = { chart, metricName, payload, totalDurationSec, printTarget };
+          charts.push(entry);
+          renderPrintChart(entry);
 
           // dataZoom trailing debounce：拖动期间不触发 setOption，停止 120ms
           // 后才重算 X 轴标签步长。与前端 EChart.tsx 节流策略镜像，确保
@@ -280,10 +500,12 @@
 
           // 滚轮触底拦截：与前端 EChart.tsx 镜像。窗口收缩到 MIN_VISIBLE_SEC 时
           // 拦截"放大方向"的 wheel 事件，避免 ECharts 默认的"触底平移"反直觉行为。
-          // 滚轮 = 缩放语义；想平移请用下方 slider。
+          // 普通滚轮保留页面滚动；只有 Option / Alt + 滚轮缩放。
           const MIN_VISIBLE_SEC = 1;
           const MIN_SPAN_EPSILON = 1.0001;
           target.addEventListener("wheel", (e) => {
+            // ECharts may consume even unmodified wheel before testing zoomOnMouseWheel.
+            if (!e.altKey) { e.stopPropagation(); return; }
             if (e.deltaY >= 0) return;
             const visibleSec = computeVisibleDurationSec(chart, totalDurationSec);
             if (visibleSec <= MIN_VISIBLE_SEC * MIN_SPAN_EPSILON) {
@@ -292,8 +514,36 @@
             }
           }, { capture: true, passive: false });
 
-          window.addEventListener("resize", () => chart.resize());
         });
+        const resizeCharts = () => {
+          if (printing || (window.matchMedia && window.matchMedia("print").matches)) return;
+          charts.forEach(({ chart }) => chart.resize());
+        };
+        window.addEventListener("resize", resizeCharts);
+        const events = document.getElementById("report-events");
+        let eventsWereOpen = events.open;
+        window.addEventListener("beforeprint", () => {
+          if (printing) return;
+          printing = true;
+          eventsWereOpen = events.open;
+          events.open = true;
+        });
+        window.addEventListener("afterprint", () => {
+          printing = false;
+          events.open = eventsWereOpen;
+          requestAnimationFrame(resizeCharts);
+        });
+        const reportReady = (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+          resizeCharts();
+          charts.forEach(renderPrintChart);
+        });
+        async function printReport() {
+          await reportReady;
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          window.print();
+        }
+        document.getElementById("report-print").addEventListener("click", printReport);
+        if (new URLSearchParams(window.location.search).get("print") === "1") printReport();
       })();
     </script>
   </body>

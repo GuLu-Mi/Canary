@@ -30,7 +30,7 @@ class FrontendStaticTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertIn('<div id="root"', response.text)
 
-    def test_bootstrap_returns_old_template_state(self):
+    def test_bootstrap_returns_local_capture_state(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             with env_vars(CANARY_MOCK="1"):
                 app = create_app(Settings.from_env(Path(temp_dir)))
@@ -40,5 +40,5 @@ class FrontendStaticTests(unittest.TestCase):
                 data = response.json()
                 self.assertIn("app_name", data)
                 self.assertIn("adapter_mode", data)
-                self.assertIn("collection_enabled", data)
+                self.assertIn("tunneld_running", data)
                 self.assertIn("session_heartbeat_interval_sec", data)

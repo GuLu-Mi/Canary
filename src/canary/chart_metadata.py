@@ -3,6 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 
+BATTERY_TEMPERATURE_UNAVAILABLE_MESSAGE = "当前设备未提供实时电池温度，无法采集此指标。"
+
+
 PROCESS_STREAM_METRICS = {
     "sysmon": ("cpu_usage", "phys_footprint_mb", "resident_size_mb"),
     "network": ("app_network_kbps",),
@@ -10,12 +13,14 @@ PROCESS_STREAM_METRICS = {
     "energy": ("app_energy_impact",),
 }
 
+STREAM_METRICS = {**PROCESS_STREAM_METRICS, "battery": ("battery_temp_c",)}
+
 REQUEST_STREAMS = {
     "cpu": ("sysmon",),
     "memory": ("sysmon",),
     "network": ("network",),
     "fps": ("graphics",),
-    "battery": ("energy",),
+    "battery": ("energy", "battery"),
     "energy": ("energy",),
 }
 
@@ -28,14 +33,14 @@ def chart_metrics_for_session(session: dict[str, Any], metrics: dict[str, list[d
     }
     owners = {
         metric_name: stream_name
-        for stream_name, stream_metrics in PROCESS_STREAM_METRICS.items()
+        for stream_name, stream_metrics in STREAM_METRICS.items()
         if stream_name in selected_streams
         for metric_name in stream_metrics
     }
     owners.update(
         {
             metric_name: stream_name
-            for stream_name, stream_metrics in PROCESS_STREAM_METRICS.items()
+            for stream_name, stream_metrics in STREAM_METRICS.items()
             for metric_name in stream_metrics
             if metric_name in metrics
         }
@@ -66,6 +71,10 @@ def build_metric_chart_metadata(
 
     for metric_name, stream_name in owners.items():
         points = metrics.get(metric_name) or []
+        # Older collectors persisted a NULL row even when diagnostics omitted Temperature.
+        missing_temperature = stream_name == "battery" and bool(points) and all(point.get("value") is None for point in points)
+        if stream_name == "battery":
+            points = [point for point in points if point.get("value") is not None]
         first_sample_ts = points[0].get("ts") if points else None
         last_sample_ts = points[-1].get("ts") if points else None
         events = events_by_stream.get(stream_name, [])
@@ -76,13 +85,17 @@ def build_metric_chart_metadata(
         if first_sample_ts:
             for event in events:
                 event_type = event["event_type"]
-                if event_type == "interrupted":
+                if event_type in {"interrupted", "unavailable"} or (stream_name == "battery" and event_type == "failed"):
                     if open_gap is None:
+                        reason = {
+                            "unavailable": "temperature-unavailable",
+                            "failed": "diagnostics-error",
+                        }.get(event_type, "stream-interrupted")
                         open_gap = {
                             "start_ts": event["ts"],
                             "end_ts": None,
                             "stream_name": stream_name,
-                            "reason": "stream-interrupted",
+                            "reason": reason,
                             "message": stream_event_message(event),
                         }
                     continue
@@ -110,8 +123,12 @@ def build_metric_chart_metadata(
 
         latest_event_type = last_event["event_type"] if last_event else None
         state = "waiting"
-        if latest_event_type == "failed":
+        if latest_event_type == "unavailable":
+            state = "unavailable"
+        elif latest_event_type == "failed":
             state = "failed"
+        elif missing_temperature:
+            state = "unavailable"
         elif gaps and gaps[-1]["end_ts"] is None:
             state = "interrupted"
         elif first_sample_ts:
@@ -126,7 +143,11 @@ def build_metric_chart_metadata(
             "first_sample_ts": first_sample_ts,
             "last_sample_ts": last_sample_ts,
             "last_event_ts": last_event.get("ts") if last_event else None,
-            "message": stream_event_message(last_event),
+            "message": (
+                BATTERY_TEMPERATURE_UNAVAILABLE_MESSAGE
+                if state == "unavailable" and not stream_event_message(last_event)
+                else stream_event_message(last_event)
+            ),
         }
 
     return metric_gaps, metric_states

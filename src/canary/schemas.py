@@ -74,9 +74,6 @@ class SessionSummary(BaseModel):
     started_at: str | None
     ended_at: str | None
     error_message: str | None = None
-    node_id: str | None = None
-    node_name: str | None = None
-    source_type: str | None = None
     report_html_path: str | None = None
     sample_count: int = 0
 
@@ -120,24 +117,17 @@ class ArtifactRecord(BaseModel):
 
 class DashboardState(BaseModel):
     app_name: str
-    role: str
-    node_id: str
-    node_name: str
     adapter_mode: str
     tunneld_running: bool
-    collection_enabled: bool
-    show_nodes: bool
+    tunneld_command: str | None = None
     default_metrics: list[str]
     session_heartbeat_interval_sec: int
 
 
 class HealthResponse(BaseModel):
     ok: bool
-    role: str
-    node_id: str
     adapter_mode: str
     tunneld_running: bool
-    collection_enabled: bool
 
 
 class TunnelStartResponse(BaseModel):
@@ -157,15 +147,6 @@ class SessionHeartbeatResponse(BaseModel):
     id: str
     status: str
     live: bool
-
-
-class CollectorOkResponse(BaseModel):
-    ok: bool
-
-
-class CollectorReportResponse(BaseModel):
-    ok: bool
-    session_id: str
 
 
 class SessionDetailResponse(BaseModel):
@@ -200,32 +181,3 @@ class CompareSessionResponse(BaseModel):
     left: SessionSummary | None = None
     right: SessionSummary | None = None
     diff: dict[str, dict[str, float | None]] = Field(default_factory=dict)
-
-
-class CollectorNodeHeartbeat(BaseModel):
-    node_id: str
-    node_name: str
-    host_name: str | None = None
-    role: str
-    adapter_mode: str
-    device_count: int = 0
-    running_session_count: int = 0
-    status: str = "online"
-    last_seen_at: str | None = None
-    raw: dict[str, Any] = Field(default_factory=dict)
-
-
-class SessionSnapshot(BaseModel):
-    summary: dict[str, Any] = Field(default_factory=dict)
-    metrics: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
-    metric_gaps: dict[str, list[MetricGap]] = Field(default_factory=dict)
-    metric_states: dict[str, MetricCollectionState] = Field(default_factory=dict)
-    logs: list[dict[str, Any]] = Field(default_factory=list)
-    alerts: list[dict[str, Any]] = Field(default_factory=list)
-
-
-class SharedSessionUploadRequest(BaseModel):
-    node: CollectorNodeHeartbeat
-    session: SessionSummary
-    detail: SessionSnapshot
-    report_html: str

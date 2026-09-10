@@ -9,16 +9,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### 变更 / Changed
 
+- 统一为本地采集工具：`canary-init` 生成 `.env`，`canary` 启动本机网页；数据库直接采用本地 schema，不提供旧数据或配置迁移。
+- Unified local workflow: `canary-init` writes `.env`; `canary` starts the local UI. The database uses a fresh local schema without legacy data/config migration.
+
 - 将 Web 控制台从 Jinja + 原生 JavaScript/CSS 迁移为 React 19 + TypeScript 5 + Vite 5 单页应用，FastAPI 仍作为唯一用户运行时进程提供打包后的 SPA。
-- `/` 与 `/reports` 改为 React 路由，由 FastAPI 通过 SPA fallback 返回 `src/canary/web/index.html`；`/reports/{session_id}` 保持 Python 自包含报告渲染（离线可看 + 分布式上传复用）。
+- `/` 与 `/reports` 改为 React 路由，由 FastAPI 通过 SPA fallback 返回 `src/canary/web/index.html`；`/reports/{session_id}` 保持 Python 自包含报告渲染（可离线查看）。
 - 前端引入 React Router 7、TanStack Query 5、`openapi-fetch` 实现路由、服务端状态管理与类型化 API 调用；构建产物输出至 `src/canary/web/` 并通过 `pyproject.toml` 的 package data 一并打入 wheel。
 - Frontend migrated from Jinja templates + vanilla JS/CSS to a React 19 + TypeScript 5 + Vite 5 SPA. FastAPI remains the single user runtime, serving the compiled SPA.
-- `/` and `/reports` are now React routes served by FastAPI via SPA fallback (`src/canary/web/index.html`). `/reports/{session_id}` keeps Python-rendered self-contained reports (offline-viewable, reused by the distributed upload flow).
+- `/` and `/reports` are now React routes served by FastAPI via SPA fallback (`src/canary/web/index.html`). `/reports/{session_id}` keeps Python-rendered self-contained reports (offline-viewable).
 - The frontend now uses React Router 7, TanStack Query 5, and `openapi-fetch` for routing, server state, and end-to-end typed API calls. Build output is written to `src/canary/web/` and shipped inside the wheel through `pyproject.toml` package data.
 
 ### 新增 / Added
 
-- 新增 `GET /api/bootstrap` 端点，替代旧 `window.__APP_STATE__` 模板注入，前端启动时一次拉取（角色、节点、Adapter 模式、tunneld 状态、默认指标、心跳间隔等）。
+- 新增 `GET /api/bootstrap` 端点，替代旧 `window.__APP_STATE__` 模板注入，前端启动时一次拉取（本机 Adapter 模式、tunneld 状态、默认指标、会话心跳间隔等）。
 - 新增 `GET /api/reports/sessions` 端点，供 `/reports` 页加载完整历史会话（区别于 `/api/sessions` 默认返回最近 100 条）。
 - 新增 `scripts/export_openapi.py`，配合前端 `npm run generate:api` 生成 `frontend/src/api/schema.ts`，构建 OpenAPI → TypeScript 的类型契约。
 - 新增前端 SPA 资源挂载（`/assets`）和未知路径 SPA fallback；API token 中间件跳过 `/api/bootstrap`、`/assets`、`/reports/*`。
@@ -32,6 +35,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - New `GETTING_STARTED.md` bilingual onboarding guide.
 
 ### 移除 / Removed
+
+- 移除分布式角色、节点管理、节点心跳、报告上传/导入/同步、上传快照兼容、Agent Token、profile 配置和节点界面；删除 `/api/nodes` 与 `/api/collector/*` 接口。
+- Removed distributed roles, node management/heartbeats, report upload/import/sync, uploaded snapshots, Agent Token, profile configuration, node UI, `/api/nodes`, and `/api/collector/*`.
 
 - 移除旧 Jinja 模板 `index.html` 与 `reports_list.html`，以及 `src/canary/static/` 下的原生 JS/CSS 模块（仅保留 `report.html` 用于报告渲染）。
 - Removed the legacy `index.html` / `reports_list.html` Jinja templates and the vanilla JS/CSS modules under `src/canary/static/` (only `report.html` remains, used by the report renderer).

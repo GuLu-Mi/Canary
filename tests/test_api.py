@@ -1,3 +1,5 @@
+import json
+import re
 import os
 import tempfile
 import time
@@ -59,7 +61,16 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(report.status_code, 200)
                 self.assertIn("CPU 使用率", report.text)
                 self.assertIn("应用累计耗电", report.text)
-                self.assertIn("运行时间", report.text)
+                chart_payloads = re.findall(
+                    r'<script type="application/json" class="report-chart-payload"[^>]*>(.*?)</script>',
+                    report.text,
+                    flags=re.S,
+                )
+                self.assertTrue(chart_payloads)
+                chart = json.loads(chart_payloads[0])
+                self.assertTrue(chart["started_at"])
+                self.assertTrue(chart["ended_at"])
+                self.assertTrue(chart["points"])
                 self.assertIn("min", report.text)
                 self.assertIn("max", report.text)
                 self.assertIn("采样点", report.text)
@@ -286,134 +297,3 @@ class ApiTests(unittest.TestCase):
                     timeout=5,
                     message="Session did not finish after stop",
                 )
-
-    def test_control_plane_accepts_uploaded_reports_and_nodes(self):
-        keys = ["CANARY_MOCK", "CANARY_ROLE", "CANARY_AGENT_TOKEN"]
-        original = {key: os.environ.get(key) for key in keys}
-        try:
-            with tempfile.TemporaryDirectory() as temp_dir:
-                root = Path(temp_dir)
-                os.environ["CANARY_MOCK"] = "1"
-                os.environ["CANARY_ROLE"] = "control"
-                os.environ["CANARY_AGENT_TOKEN"] = "shared-secret"
-                settings = Settings.from_env(root)
-                app = create_app(settings)
-                with TestClient(app) as client:
-                    heartbeat = client.post(
-                        "/api/collector/heartbeat",
-                        headers={"X-Agent-Token": "shared-secret"},
-                        json={
-                            "node_id": "collector-a",
-                            "node_name": "Mac mini A",
-                            "host_name": "mac-mini-a.local",
-                            "role": "collector",
-                            "adapter_mode": "pymobiledevice3",
-                            "device_count": 2,
-                            "running_session_count": 1,
-                            "status": "online",
-                        },
-                    )
-                    self.assertEqual(heartbeat.status_code, 200)
-
-                    upload = client.post(
-                        "/api/collector/reports",
-                        headers={"X-Agent-Token": "shared-secret"},
-                        json={
-                            "node": {
-                                "node_id": "collector-a",
-                                "node_name": "Mac mini A",
-                                "host_name": "mac-mini-a.local",
-                                "role": "collector",
-                                "adapter_mode": "pymobiledevice3",
-                                "device_count": 2,
-                                "running_session_count": 0,
-                                "status": "online",
-                            },
-                            "session": {
-                                "id": "shared-session-1",
-                                "session_name": "共享报告",
-                                "device_udid": "UDID-1",
-                                "bundle_id": "com.demo.shared",
-                                "pid": 1234,
-                                "status": "finished",
-                                "metrics": ["cpu", "memory"],
-                                "thresholds": {"cpu_usage": 80},
-                                "duration_sec": 30,
-                                "started_at": "2026-04-13 10:00:00",
-                                "ended_at": "2026-04-13 10:00:30",
-                                "error_message": None,
-                                "node_id": "collector-a",
-                                "node_name": "Mac mini A",
-                                "sample_count": 12,
-                            },
-                            "detail": {
-                                "summary": {
-                                    "cpu_usage": {"count": 12, "min": 10.0, "max": 40.0, "avg": 24.5},
-                                },
-                                "metrics": {
-                                    "cpu_usage": [
-                                        {"ts": "2026-04-13T02:00:00+00:00", "value": 10.0, "unit": "%", "payload": {}},
-                                        {"ts": "2026-04-13T02:00:05+00:00", "value": 40.0, "unit": "%", "payload": {}},
-                                    ]
-                                },
-                                "metric_gaps": {
-                                    "cpu_usage": [
-                                        {
-                                            "start_ts": "2026-04-13T02:00:02+00:00",
-                                            "end_ts": "2026-04-13T02:00:04+00:00",
-                                            "stream_name": "sysmon",
-                                            "reason": "stream-interrupted",
-                                            "message": None,
-                                        }
-                                    ]
-                                },
-                                "metric_states": {
-                                    "cpu_usage": {
-                                        "state": "finished",
-                                        "stream_name": "sysmon",
-                                        "first_sample_ts": "2026-04-13T02:00:00+00:00",
-                                        "last_sample_ts": "2026-04-13T02:00:05+00:00",
-                                        "last_event_ts": "2026-04-13T02:00:04+00:00",
-                                        "message": None,
-                                    }
-                                },
-                                "logs": [{"ts": "2026-04-13 10:00:01", "source": "platform", "level": "INFO", "message": "ok", "payload": {}}],
-                                "alerts": [],
-                            },
-                            "report_html": "<html><body><h1>共享报告</h1></body></html>",
-                        },
-                    )
-                    self.assertEqual(upload.status_code, 200)
-
-                    nodes = client.get("/api/nodes")
-                    self.assertEqual(nodes.status_code, 200)
-                    self.assertEqual(nodes.json()[0]["node_name"], "Mac mini A")
-
-                    sessions = client.get("/api/sessions")
-                    self.assertEqual(sessions.status_code, 200)
-                    self.assertEqual(sessions.json()[0]["sample_count"], 12)
-                    self.assertEqual(sessions.json()[0]["node_name"], "Mac mini A")
-
-                    detail = client.get("/api/sessions/shared-session-1")
-                    self.assertEqual(detail.status_code, 200)
-                    self.assertIn("cpu_usage", detail.json()["summary"])
-                    self.assertEqual(detail.json()["metric_gaps"]["cpu_usage"][0]["reason"], "stream-interrupted")
-                    self.assertEqual(detail.json()["metric_states"]["cpu_usage"]["stream_name"], "sysmon")
-
-                    report = client.get("/reports/shared-session-1")
-                    self.assertEqual(report.status_code, 200)
-                    self.assertIn("共享报告", report.text)
-
-                    reports_page = client.get("/reports")
-                    self.assertEqual(reports_page.status_code, 200)
-                    self.assertIn('<div id="root"', reports_page.text)
-
-                    report_sessions = client.get("/api/reports/sessions")
-                    self.assertEqual(report_sessions.status_code, 200)
-                    self.assertIn("Mac mini A", [session["node_name"] for session in report_sessions.json()])
-        finally:
-            for key, value in original.items():
-                if value is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = value

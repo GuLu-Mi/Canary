@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ThemeProvider } from "../theme";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ReportsPage from "./ReportsPage";
@@ -12,7 +13,11 @@ function wrapper({ children }: { children: ReactNode }) {
       mutations: { retry: false },
     },
   });
-  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ThemeProvider>{children}</ThemeProvider>
+    </QueryClientProvider>
+  );
 }
 
 function jsonResponse(data: unknown): Response {
@@ -22,14 +27,21 @@ function jsonResponse(data: unknown): Response {
   });
 }
 
-function mockReportsApi() {
+function mockReportsApi(failDelete = false) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const request = input instanceof Request ? input : new Request(input);
     const url = new URL(request.url);
     if (url.pathname === "/api/reports/sessions") {
       return jsonResponse([sessionDetailFixture.session]);
     }
-    if (url.pathname === "/api/sessions/session-1" && request.method === "DELETE") {
+    if (
+      url.pathname === "/api/sessions/session-1" &&
+      request.method === "DELETE"
+    ) {
+      if (failDelete)
+        return new Response(JSON.stringify({ detail: "删除失败，请重试" }), {
+          status: 503,
+        });
       return jsonResponse({ id: "session-1", deleted: true });
     }
     return jsonResponse({});
@@ -49,11 +61,21 @@ describe("ReportsPage", () => {
 
     render(<ReportsPage />, { wrapper });
 
-    expect(await screen.findByText("全部采集报告")).toBeInTheDocument();
+    expect(await screen.findByText("会话档案")).toBeInTheDocument();
     expect(await screen.findByText(/共 1 条/)).toBeInTheDocument();
-    expect(screen.getByText("查看详情")).toBeInTheDocument();
+    expect(screen.getByText("查看详情")).toHaveAttribute(
+      "href",
+      "/?session=session-1",
+    );
+    expect(
+      screen.queryByRole("link", { name: "独立报告" }),
+    ).not.toBeInTheDocument();
     expect(screen.getByText("删除")).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(expect.objectContaining({ url: "http://localhost:3000/api/reports/sessions" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url: "http://localhost:3000/api/reports/sessions",
+      }),
+    );
   });
 
   it("opens delete confirmation", async () => {
@@ -64,5 +86,16 @@ describe("ReportsPage", () => {
 
     expect(await screen.findByText("确认删除报告？")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确定" })).toBeInTheDocument();
+  });
+  it("keeps a failed delete visible and retryable in the dialog", async () => {
+    mockReportsApi(true);
+    render(<ReportsPage />, { wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "删除失败，请重试",
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "确定" })).toBeEnabled();
   });
 });

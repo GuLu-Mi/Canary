@@ -20,8 +20,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 
 # 3. 安装开发依赖
-pip install -e .
-pip install pytest
+pip install -e ".[device,test]"
 npm --prefix frontend install
 
 # 4. 验证安装
@@ -30,6 +29,8 @@ PYTHONPATH=src pytest -v
 ```
 
 ### 运行测试
+
+CI 使用 `uv.lock` 固定 Python 依赖。需要复现同一环境时，运行 `uv sync --locked --extra device --extra test`，再使用 `.venv` 中的 Python 执行下面的命令。
 
 ```bash
 # 运行所有测试
@@ -48,7 +49,7 @@ npm --prefix frontend run test
 npm --prefix frontend run build
 
 # E2E 测试需先启动 Mock 后端
-PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app
 npm --prefix frontend run test:e2e
 ```
 
@@ -110,8 +111,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 
 # 3. Install dependencies
-pip install -e .
-pip install pytest
+pip install -e ".[device,test]"
 npm --prefix frontend install
 
 # 4. Verify installation
@@ -120,6 +120,8 @@ PYTHONPATH=src pytest -v
 ```
 
 ### Running Tests
+
+CI installs Python dependencies from `uv.lock`. To reproduce that environment, run `uv sync --locked --extra device --extra test`, then use the Python interpreter in `.venv` for the commands below.
 
 ```bash
 # Run all tests
@@ -138,7 +140,7 @@ npm --prefix frontend run test
 npm --prefix frontend run build
 
 # E2E tests need the Mock backend running first
-PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app --profile standalone
+PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app
 npm --prefix frontend run test:e2e
 ```
 

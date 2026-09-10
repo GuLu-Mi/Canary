@@ -116,7 +116,7 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual([event["ts"] for event in events], ["2026-05-21T00:00:01+00:00", "2026-05-21T00:00:02+00:00"])
             self.assertEqual(events[1]["payload"], {"attempt": 1})
 
-    def test_old_sqlite_compatible_upserts_keep_latest_values(self):
+    def test_upsert_devices_keeps_latest_values_and_cpu_core_count(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             db = Database(Path(temp_dir) / "test.sqlite3")
 
@@ -148,33 +148,6 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(devices[0]["name"], "iPhone 15 Pro")
             self.assertEqual(devices[0]["product_version"], "17.5")
             self.assertEqual(devices[0]["cpu_core_count"], 6)
-
-            db.upsert_collector_node(
-                {
-                    "node_id": "collector-a",
-                    "node_name": "Collector A",
-                    "role": "collector",
-                    "adapter_mode": "device",
-                    "device_count": 1,
-                    "running_session_count": 0,
-                }
-            )
-            db.upsert_collector_node(
-                {
-                    "node_id": "collector-a",
-                    "node_name": "Collector A Updated",
-                    "role": "collector",
-                    "adapter_mode": "device",
-                    "device_count": 2,
-                    "running_session_count": 1,
-                }
-            )
-
-            nodes = db.list_collector_nodes()
-            self.assertEqual(len(nodes), 1)
-            self.assertEqual(nodes[0]["node_name"], "Collector A Updated")
-            self.assertEqual(nodes[0]["device_count"], 2)
-            self.assertEqual(nodes[0]["running_session_count"], 1)
 
     def test_upsert_devices_backfills_cpu_core_count_to_memory_object(self):
         """验证 upsert 时如果内存对象 cpu_core_count=None 但数据库有值，会回填到对象上。"""
@@ -227,48 +200,6 @@ class DatabaseTests(unittest.TestCase):
 
             # 全新设备，数据库也没有值，内存对象应该仍为 None
             self.assertIsNone(device.cpu_core_count)
-
-    def test_import_shared_session_updates_existing_session_snapshot(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            db = Database(Path(temp_dir) / "test.sqlite3")
-            payload = {
-                "node": {
-                    "node_id": "collector-a",
-                    "node_name": "Collector A",
-                },
-                "session": {
-                    "id": "session-1",
-                    "session_name": "第一次同步",
-                    "device_udid": "device-1",
-                    "bundle_id": "com.demo.app",
-                    "status": "finished",
-                    "metrics": ["cpu"],
-                    "thresholds": {"cpu_usage": 80},
-                    "sample_count": 1,
-                },
-                "detail": {
-                    "summary": {"cpu_usage": {"count": 1, "max": 20.0}},
-                    "metrics": {"cpu_usage": [{"value": 20.0}]},
-                    "logs": [{"message": "first"}],
-                    "alerts": [],
-                },
-            }
-
-            db.import_shared_session(payload, "/tmp/session-1-v1.html")
-
-            payload["session"]["session_name"] = "第二次同步"
-            payload["session"]["sample_count"] = 2
-            payload["detail"]["summary"] = {"cpu_usage": {"count": 2, "max": 35.0}}
-            payload["detail"]["logs"] = [{"message": "second"}]
-            db.import_shared_session(payload, "/tmp/session-1-v2.html")
-
-            session = db.get_session("session-1")
-            self.assertIsNotNone(session)
-            self.assertEqual(session["session_name"], "第二次同步")
-            self.assertEqual(session["report_html_path"], "/tmp/session-1-v2.html")
-            self.assertEqual(session["sample_count"], 2)
-            self.assertEqual(db.metric_summary("session-1")["cpu_usage"]["max"], 35.0)
-            self.assertEqual(db.list_logs("session-1")[0]["message"], "second")
 
     def test_delete_session_removes_all_data(self):
         """Create a session with metrics and alerts, delete it, verify everything is gone."""

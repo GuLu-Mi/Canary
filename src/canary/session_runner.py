@@ -16,6 +16,7 @@ from .adapters.base import (
     StreamHandle,
     TunnelRequiredError,
 )
+from .chart_metadata import BATTERY_TEMPERATURE_UNAVAILABLE_MESSAGE
 from .db import Database
 from .event_bus import EventBus
 from .presentation import metric_visible
@@ -553,17 +554,41 @@ class SessionRunner:
         return None
 
     async def _battery_loop(self) -> None:
+        previous_state = "waiting"
+        self.db.add_metric_stream_event(self.session_id, "battery", "started")
         while not self.stop_event.is_set():
-            snapshot = await self.adapter.get_battery_snapshot(self.device)
-            temp_c = celsius_from_ios_temperature(snapshot.get("Temperature"))
-            await self._emit_metric(
-                "battery_temp_c",
-                float(temp_c) if temp_c is not None else None,
-                "C",
-                snapshot,
-                scope="device",
-            )
-            await asyncio.sleep(1.0)
+            message = None
+            try:
+                snapshot = await self.adapter.get_battery_snapshot(self.device)
+                temp_c = celsius_from_ios_temperature(snapshot.get("Temperature"))
+                state = "collecting" if temp_c is not None else "unavailable"
+                if state == "unavailable":
+                    message = BATTERY_TEMPERATURE_UNAVAILABLE_MESSAGE
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                state = "failed"
+                message = f"电池温度采集失败，正在重试：{exc}"
+
+            if state != previous_state:
+                if state != "collecting" or previous_state != "waiting":
+                    payload = {"metric_name": "battery_temp_c"}
+                    if message:
+                        payload["message"] = message
+                    event_type = "recovered" if state == "collecting" else state
+                    self.db.add_metric_stream_event(self.session_id, "battery", event_type, payload)
+                    if message:
+                        log_message = "电池诊断未返回有效的 Temperature 字段，无法获取实时电池温度。" if state == "unavailable" else message
+                        level = "WARNING" if state == "unavailable" else "ERROR"
+                        log_payload = {**payload, "stream_name": "battery", "event_type": event_type}
+                        self.db.add_log(self.session_id, "battery", level, log_message, log_payload)
+                        self.event_bus.publish(self.session_id, _log_event(self.session_id, "battery", log_message, level, log_payload))
+                previous_state = state
+
+            if state == "collecting":
+                await self._emit_metric("battery_temp_c", float(temp_c), "C", snapshot, scope="device")
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self.stop_event.wait(), timeout=1.0)
 
     async def _sysmon_loop(self, handle: JsonlStreamHandle, generation: int) -> None:
         stream_error: Exception | None = None

@@ -21,40 +21,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/collector/heartbeat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Collector Heartbeat */
-        post: operations["collector_heartbeat_api_collector_heartbeat_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/collector/reports": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Collector Reports */
-        post: operations["collector_reports_api_collector_reports_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/compare": {
         parameters: {
             query?: never;
@@ -115,23 +81,6 @@ export interface paths {
         };
         /** Health */
         get: operations["health_api_health_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/nodes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Nodes */
-        get: operations["list_nodes_api_nodes_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -276,55 +225,13 @@ export interface components {
             /** Name */
             name: string;
             /** Raw */
-            raw?: Record<string, never>;
+            raw?: {
+                [key: string]: unknown;
+            };
             /** Short Version */
             short_version?: string | null;
             /** Version */
             version?: string | null;
-        };
-        /** CollectorNodeHeartbeat */
-        CollectorNodeHeartbeat: {
-            /** Adapter Mode */
-            adapter_mode: string;
-            /**
-             * Device Count
-             * @default 0
-             */
-            device_count: number;
-            /** Host Name */
-            host_name?: string | null;
-            /** Last Seen At */
-            last_seen_at?: string | null;
-            /** Node Id */
-            node_id: string;
-            /** Node Name */
-            node_name: string;
-            /** Raw */
-            raw?: Record<string, never>;
-            /** Role */
-            role: string;
-            /**
-             * Running Session Count
-             * @default 0
-             */
-            running_session_count: number;
-            /**
-             * Status
-             * @default online
-             */
-            status: string;
-        };
-        /** CollectorOkResponse */
-        CollectorOkResponse: {
-            /** Ok */
-            ok: boolean;
-        };
-        /** CollectorReportResponse */
-        CollectorReportResponse: {
-            /** Ok */
-            ok: boolean;
-            /** Session Id */
-            session_id: string;
         };
         /** CompareSessionResponse */
         CompareSessionResponse: {
@@ -343,20 +250,12 @@ export interface components {
             adapter_mode: string;
             /** App Name */
             app_name: string;
-            /** Collection Enabled */
-            collection_enabled: boolean;
             /** Default Metrics */
             default_metrics: string[];
-            /** Node Id */
-            node_id: string;
-            /** Node Name */
-            node_name: string;
-            /** Role */
-            role: string;
             /** Session Heartbeat Interval Sec */
             session_heartbeat_interval_sec: number;
-            /** Show Nodes */
-            show_nodes: boolean;
+            /** Tunneld Command */
+            tunneld_command?: string | null;
             /** Tunneld Running */
             tunneld_running: boolean;
         };
@@ -386,7 +285,9 @@ export interface components {
             /** Product Version */
             product_version?: string | null;
             /** Raw */
-            raw?: Record<string, never>;
+            raw?: {
+                [key: string]: unknown;
+            };
             /** Udid */
             udid: string;
         };
@@ -399,14 +300,8 @@ export interface components {
         HealthResponse: {
             /** Adapter Mode */
             adapter_mode: string;
-            /** Collection Enabled */
-            collection_enabled: boolean;
-            /** Node Id */
-            node_id: string;
             /** Ok */
             ok: boolean;
-            /** Role */
-            role: string;
             /** Tunneld Running */
             tunneld_running: boolean;
         };
@@ -458,11 +353,15 @@ export interface components {
         /** SessionDetailResponse */
         SessionDetailResponse: {
             /** Alerts */
-            alerts?: Record<string, never>[];
+            alerts?: {
+                [key: string]: unknown;
+            }[];
             /** Live */
             live: boolean;
             /** Logs */
-            logs?: Record<string, never>[];
+            logs?: {
+                [key: string]: unknown;
+            }[];
             /** Metric Gaps */
             metric_gaps?: {
                 [key: string]: components["schemas"]["MetricGap"][];
@@ -473,11 +372,15 @@ export interface components {
             };
             /** Metrics */
             metrics?: {
-                [key: string]: Record<string, never>[];
+                [key: string]: {
+                    [key: string]: unknown;
+                }[];
             };
             session: components["schemas"]["SessionSummary"];
             /** Summary */
-            summary?: Record<string, never>;
+            summary?: {
+                [key: string]: unknown;
+            };
         };
         /** SessionHeartbeatResponse */
         SessionHeartbeatResponse: {
@@ -492,27 +395,6 @@ export interface components {
         SessionIdResponse: {
             /** Id */
             id: string;
-        };
-        /** SessionSnapshot */
-        SessionSnapshot: {
-            /** Alerts */
-            alerts?: Record<string, never>[];
-            /** Logs */
-            logs?: Record<string, never>[];
-            /** Metric Gaps */
-            metric_gaps?: {
-                [key: string]: components["schemas"]["MetricGap"][];
-            };
-            /** Metric States */
-            metric_states?: {
-                [key: string]: components["schemas"]["MetricCollectionState"];
-            };
-            /** Metrics */
-            metrics?: {
-                [key: string]: Record<string, never>[];
-            };
-            /** Summary */
-            summary?: Record<string, never>;
         };
         /** SessionSummary */
         SessionSummary: {
@@ -530,10 +412,6 @@ export interface components {
             id: string;
             /** Metrics */
             metrics: string[];
-            /** Node Id */
-            node_id?: string | null;
-            /** Node Name */
-            node_name?: string | null;
             /** Pid */
             pid: number | null;
             /** Report Html Path */
@@ -545,8 +423,6 @@ export interface components {
             sample_count: number;
             /** Session Name */
             session_name: string;
-            /** Source Type */
-            source_type?: string | null;
             /** Started At */
             started_at: string | null;
             /** Status */
@@ -556,14 +432,6 @@ export interface components {
                 [key: string]: number;
             };
         };
-        /** SharedSessionUploadRequest */
-        SharedSessionUploadRequest: {
-            detail: components["schemas"]["SessionSnapshot"];
-            node: components["schemas"]["CollectorNodeHeartbeat"];
-            /** Report Html */
-            report_html: string;
-            session: components["schemas"]["SessionSummary"];
-        };
         /** TunnelStartResponse */
         TunnelStartResponse: {
             /** Started */
@@ -571,6 +439,10 @@ export interface components {
         };
         /** ValidationError */
         ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
             /** Location */
             loc: (string | number)[];
             /** Message */
@@ -603,76 +475,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardState"];
-                };
-            };
-        };
-    };
-    collector_heartbeat_api_collector_heartbeat_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-agent-token"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CollectorNodeHeartbeat"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectorOkResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    collector_reports_api_collector_reports_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "x-agent-token"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SharedSessionUploadRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectorReportResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -776,26 +578,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
-                };
-            };
-        };
-    };
-    list_nodes_api_nodes_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["CollectorNodeHeartbeat"][];
                 };
             };
         };
@@ -1030,7 +812,9 @@ export interface operations {
     };
     report_page_reports__session_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                download?: boolean;
+            };
             header?: never;
             path: {
                 session_id: string;

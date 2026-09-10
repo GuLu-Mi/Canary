@@ -3,41 +3,46 @@ import type { DashboardState } from "../api/types";
 export function HeroHeader({
   state,
   onStartTunnel,
+  busy = false,
 }: {
   state: DashboardState;
   onStartTunnel: () => void;
+  busy?: boolean;
 }) {
   return (
-    <header className="hero">
-      <div>
-        <p className="eyebrow">Canary</p>
-        <h1>{state.app_name}</h1>
-        <p className="subtitle">
-          基于 <code>pymobiledevice3</code> 的 iOS 实时性能监控平台，提供设备管理、实时采集、日志、告警、报告与会话对比。
+    <details className="connection-status">
+      <summary>
+        <span className="dot" />
+        {state.adapter_mode === "mock"
+          ? "模拟模式"
+          : state.adapter_mode === "-"
+            ? "连接本地服务…"
+            : "本地连接"}
+      </summary>
+      <div className="connection-panel">
+        <p>
+          采集方式 <strong id="adapter-mode">{state.adapter_mode}</strong>
         </p>
-      </div>
-      <div className="hero-meta">
-        <div className="meta-card">
-          <span>Role</span>
-          <strong>{state.role}</strong>
-          <div className="meta-sub">{state.node_name}</div>
-        </div>
-        <div className="meta-card">
-          <span>Adapter</span>
-          <strong id="adapter-mode">{state.adapter_mode}</strong>
-        </div>
-        {state.collection_enabled && (
-          <div className="meta-card">
-            <span>Tunneld</span>
-            <strong id="tunneld-state">{state.tunneld_running ? "running" : "stopped"}</strong>
-          </div>
-        )}
-        {state.collection_enabled && (
-          <button id="start-tunnel-btn" className="secondary-btn" type="button" onClick={onStartTunnel}>
-            启动 Tunneld
+        <p>
+          设备隧道{" "}
+          <strong id="tunneld-state">
+            {state.tunneld_running ? "已启动" : "未启动"}
+          </strong>
+        </p>
+        {state.adapter_mode === "mock" ? (
+          <p className="muted">当前使用模拟设备与数据。</p>
+        ) : (
+          <button
+            id="start-tunnel-btn"
+            className="secondary-btn"
+            type="button"
+            disabled={busy || state.tunneld_running}
+            onClick={onStartTunnel}
+          >
+            {busy ? "正在启动…" : "启动设备隧道"}
           </button>
         )}
       </div>
-    </header>
+    </details>
   );
 }

@@ -4,8 +4,8 @@ export type AppInfo = components["schemas"]["AppInfo"];
 export type DashboardState = components["schemas"]["DashboardState"];
 export type DeviceInfo = components["schemas"]["DeviceInfo"];
 export type SessionSummary = components["schemas"]["SessionSummary"];
-export type SessionCreateRequest = components["schemas"]["SessionCreateRequest"];
-export type CollectorNodeHeartbeat = components["schemas"]["CollectorNodeHeartbeat"];
+export type SessionCreateRequest =
+  components["schemas"]["SessionCreateRequest"];
 
 export interface MetricPoint {
   ts: string;
@@ -17,14 +17,25 @@ export interface MetricPoint {
 export interface MetricGap {
   start_ts: string;
   end_ts: string | null;
-  stream_name: "sysmon" | "network" | "graphics" | "energy";
-  reason: "stream-interrupted" | "pid-lost" | "stream-failed";
+  stream_name: "sysmon" | "network" | "graphics" | "energy" | "battery";
+  reason:
+    | "stream-interrupted"
+    | "pid-lost"
+    | "stream-failed"
+    | "temperature-unavailable"
+    | "diagnostics-error";
   message?: string | null;
 }
 
 export interface MetricCollectionState {
-  state: "waiting" | "collecting" | "interrupted" | "failed" | "finished";
-  stream_name: "sysmon" | "network" | "graphics" | "energy";
+  state:
+    | "waiting"
+    | "collecting"
+    | "interrupted"
+    | "failed"
+    | "finished"
+    | "unavailable";
+  stream_name: "sysmon" | "network" | "graphics" | "energy" | "battery";
   first_sample_ts: string | null;
   last_sample_ts: string | null;
   last_event_ts: string | null;
@@ -50,7 +61,10 @@ export interface AlertEntry {
 type GeneratedSessionDetail = components["schemas"]["SessionDetailResponse"];
 type GeneratedCompareResult = components["schemas"]["CompareSessionResponse"];
 
-export type SessionDetail = Omit<GeneratedSessionDetail, "summary" | "metrics" | "metric_gaps" | "metric_states" | "logs" | "alerts"> & {
+export type SessionDetail = Omit<
+  GeneratedSessionDetail,
+  "summary" | "metrics" | "metric_gaps" | "metric_states" | "logs" | "alerts"
+> & {
   summary: Record<string, unknown>;
   metrics: Record<string, MetricPoint[]>;
   metric_gaps: Record<string, MetricGap[]>;

@@ -35,11 +35,8 @@ describe("api token handling", () => {
       return new Response(
         JSON.stringify({
           ok: true,
-          role: "standalone",
-          node_id: "node-1",
           adapter_mode: "mock",
           tunneld_running: true,
-          collection_enabled: true,
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );

@@ -3,11 +3,12 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+import re
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -15,9 +16,6 @@ from .adapters.base import AdapterError
 from .runtime import Runtime, build_runtime
 from .schemas import (
     AppInfo,
-    CollectorNodeHeartbeat,
-    CollectorOkResponse,
-    CollectorReportResponse,
     CompareSessionResponse,
     DashboardState,
     DeleteSessionResponse,
@@ -28,7 +26,6 @@ from .schemas import (
     SessionHeartbeatResponse,
     SessionIdResponse,
     SessionSummary,
-    SharedSessionUploadRequest,
     TunnelStartResponse,
 )
 from .settings import Settings
@@ -48,13 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.runtime = runtime
-        if runtime.sync_service:
-            await runtime.sync_service.start()
-        try:
-            yield
-        finally:
-            if runtime.sync_service:
-                await runtime.sync_service.stop()
+        yield
 
     app = FastAPI(title=app_settings.app_name, lifespan=lifespan)
     if static_dir.exists():
@@ -92,11 +83,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def rt(request: Request) -> Runtime:
         return request.app.state.runtime
 
-    def ensure_agent_authorized(x_agent_token: str | None) -> None:
-        expected = app_settings.agent_token
-        if expected and not hmac.compare_digest(x_agent_token or "", expected):
-            raise HTTPException(status_code=403, detail="invalid agent token")
-
     def spa_index_response() -> HTMLResponse | FileResponse:
         if web_index.exists():
             return FileResponse(str(web_index))
@@ -108,16 +94,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     async def dashboard_state(request: Request) -> DashboardState:
         rt_instance = rt(request)
-        tunneld_running = await rt_instance.sessions.tunneld_running() if app_settings.collection_enabled else False
+        tunneld_running = await rt_instance.sessions.tunneld_running()
         return DashboardState(
             app_name=app_settings.app_name,
-            role=app_settings.role,
-            node_id=app_settings.node_id,
-            node_name=app_settings.node_name,
             adapter_mode=rt_instance.adapter.mode,
             tunneld_running=tunneld_running,
-            collection_enabled=app_settings.collection_enabled,
-            show_nodes=app_settings.show_nodes,
+            tunneld_command=rt_instance.sessions.tunneld_command(),
             default_metrics=list(app_settings.default_metrics),
             session_heartbeat_interval_sec=app_settings.session_heartbeat_interval_sec,
         )
@@ -131,17 +113,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await dashboard_state(request)
 
     @app.get("/reports/{session_id}", response_class=HTMLResponse)
-    async def report_page(request: Request, session_id: str):
+    async def report_page(request: Request, session_id: str, download: bool = False):
         rt_instance = rt(request)
-        report_path = rt_instance.db.get_session_report_path(session_id)
-        if report_path:
-            path = Path(report_path)
-            if path.exists():
-                return HTMLResponse(content=path.read_text(encoding="utf-8"))
         try:
-            return HTMLResponse(content=rt_instance.reports.render_session_report_html(rt_instance.db, session_id))
+            html = rt_instance.reports.render_session_report_html(rt_instance.db, session_id)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        headers = {}
+        if download:
+            safe_session_id = re.sub(r"[^a-zA-Z0-9_-]", "_", session_id)
+            headers["Content-Disposition"] = f'attachment; filename="canary-report-{safe_session_id}.html"'
+        return HTMLResponse(content=html, headers=headers)
 
     @app.get("/reports", response_class=HTMLResponse, include_in_schema=False)
     async def reports_page():
@@ -152,17 +134,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         runtime = rt(request)
         return {
             "ok": True,
-            "role": app_settings.role,
-            "node_id": app_settings.node_id,
             "adapter_mode": runtime.adapter.mode,
-            "tunneld_running": await runtime.sessions.tunneld_running() if app_settings.collection_enabled else False,
-            "collection_enabled": app_settings.collection_enabled,
+            "tunneld_running": await runtime.sessions.tunneld_running(),
         }
-
-    @app.get("/api/nodes", response_model=list[CollectorNodeHeartbeat])
-    async def list_nodes(request: Request):
-        runtime = rt(request)
-        return runtime.db.list_collector_nodes()
 
     @app.get("/api/devices", response_model=list[DeviceInfo])
     async def list_devices(request: Request):
@@ -248,30 +222,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RuntimeError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/api/collector/heartbeat", response_model=CollectorOkResponse)
-    async def collector_heartbeat(
-        request: Request,
-        payload: CollectorNodeHeartbeat,
-        x_agent_token: str | None = Header(default=None),
-    ):
-        ensure_agent_authorized(x_agent_token)
-        runtime = rt(request)
-        runtime.db.upsert_collector_node(payload.model_dump())
-        return {"ok": True}
-
-    @app.post("/api/collector/reports", response_model=CollectorReportResponse)
-    async def collector_reports(
-        request: Request,
-        payload: SharedSessionUploadRequest,
-        x_agent_token: str | None = Header(default=None),
-    ):
-        ensure_agent_authorized(x_agent_token)
-        runtime = rt(request)
-        runtime.db.upsert_collector_node(payload.node.model_dump())
-        report_path = runtime.settings.reports_dir / f"{payload.session.id}.html"
-        report_path.write_text(payload.report_html, encoding="utf-8")
-        runtime.db.import_shared_session(payload.model_dump(), str(report_path))
-        return {"ok": True, "session_id": payload.session.id}
+    @app.api_route(
+        "/api/{full_path:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+        include_in_schema=False,
+    )
+    async def unknown_api(full_path: str):
+        raise HTTPException(status_code=404, detail="not found")
 
     @app.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)
     async def spa_fallback(full_path: str):
@@ -313,14 +270,9 @@ def main() -> None:
     import argparse
 
     parser = argparse.ArgumentParser(description="Canary")
-    parser.add_argument(
-        "--profile", "-p",
-        default=None,
-        help="配置 profile 名称，加载对应的 .env.{profile} 文件",
-    )
-    args = parser.parse_args()
+    parser.parse_args()
 
-    settings = Settings.from_env(profile=args.profile)
+    settings = Settings.from_env()
     uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
 
 
