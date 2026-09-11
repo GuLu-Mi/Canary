@@ -8,7 +8,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from canary.app import create_app
+from helpers import create_test_app
 from canary.settings import Settings
 from helpers import make_test_client, wait_for_condition
 
@@ -21,7 +21,7 @@ class ApiTests(unittest.TestCase):
                 response = client.post(
                     "/api/sessions",
                     json={
-                        "device_id": "MOCK-00008140",
+                        "device_id": "TEST-IOS-0001",
                         "app_id": "com.demo.shopping",
                         "groups": ["battery"],
                         "duration_sec": 1,
@@ -37,7 +37,7 @@ class ApiTests(unittest.TestCase):
                 created = client.post(
                     "/api/sessions",
                     json={
-                        "device_id": "MOCK-00008140",
+                        "device_id": "TEST-IOS-0001",
                         "app_id": "com.demo.shopping",
                         "groups": ["cpu", "memory", "energy"],
                         "duration_sec": 1,
@@ -61,7 +61,7 @@ class ApiTests(unittest.TestCase):
                 created = client.post(
                     "/api/sessions",
                     json={
-                        "device_id": "MOCK-00008140",
+                        "device_id": "TEST-IOS-0001",
                         "app_id": "com.demo.shopping",
                         "groups": ["energy"],
                         "duration_sec": 1,
@@ -83,7 +83,7 @@ class ApiTests(unittest.TestCase):
                 created = client.post(
                     "/api/sessions",
                     json={
-                        "device_id": "MOCK-00008140",
+                        "device_id": "TEST-IOS-0001",
                         "app_id": "com.demo.shopping",
                         "session_name": "自定义回归测试",
                         "groups": ["cpu"],
@@ -93,21 +93,20 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(created.status_code, 200)
                 session = created.json()
                 self.assertEqual(session["session_name"], "自定义回归测试")
-                self.assertEqual(session["app_name"], "Demo Shop")
-                self.assertEqual(session["device_name"], "Mock iPhone 16 Pro")
+                self.assertEqual(session["app_name"], "Test Shop")
+                self.assertEqual(session["device_name"], "Test iPhone 16 Pro")
                 wait_for_condition(
                     lambda: client.get(f"/api/sessions/{session['id']}").json()["session"]["status"] == "finished",
                 )
                 report = client.get(f"/reports/{session['id']}")
-                self.assertIn("<dd>Demo Shop</dd>", report.text)
-                self.assertTrue("<dd>Mock iPhone 16 Pro · iOS" in report.text)
+                self.assertIn("<dd>Test Shop</dd>", report.text)
+                self.assertTrue("<dd>Test iPhone 16 Pro · iOS" in report.text)
 
-    def test_mock_session_flow(self):
+    def test_session_lifecycle_flow(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            os.environ["CANARY_MOCK"] = "1"
             settings = Settings.from_env(root)
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 devices = client.get("/api/devices").json()["devices"]
                 self.assertTrue(devices)
@@ -125,7 +124,7 @@ class ApiTests(unittest.TestCase):
                     },
                 ).json()
                 self.assertIn("id", created)
-                self.assertNotIn("T", created["session_name"])
+                self.assertRegex(created["session_name"], r" @ \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
                 self.assertTrue(created["session_name"].startswith(f"{apps[0]['name']} @ "))
                 self.assertEqual(created["app_name"], apps[0]["name"])
                 self.assertEqual(created["device_name"], devices[0]["name"])
@@ -195,9 +194,8 @@ class ApiTests(unittest.TestCase):
     def test_delete_session_removes_report_entries(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            os.environ["CANARY_MOCK"] = "1"
             settings = Settings.from_env(root)
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 device = client.get("/api/devices").json()["devices"][0]
                 app_info = client.get(f"/api/devices/{device['device_id']}/apps").json()["apps"][0]
@@ -235,9 +233,8 @@ class ApiTests(unittest.TestCase):
     def test_process_bound_metric_requires_app_id(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            os.environ["CANARY_MOCK"] = "1"
             settings = Settings.from_env(root)
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 device = client.get("/api/devices").json()["devices"][0]
                 response = client.post(
@@ -256,9 +253,8 @@ class ApiTests(unittest.TestCase):
     def test_negative_thresholds_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            os.environ["CANARY_MOCK"] = "1"
             settings = Settings.from_env(root)
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 device = client.get("/api/devices").json()["devices"][0]
                 app_info = client.get(f"/api/devices/{device['device_id']}/apps").json()["apps"][0]
@@ -277,9 +273,8 @@ class ApiTests(unittest.TestCase):
     def test_cpu_threshold_above_100_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            os.environ["CANARY_MOCK"] = "1"
             settings = Settings.from_env(root)
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 device = client.get("/api/devices").json()["devices"][0]
                 app_info = client.get(f"/api/devices/{device['device_id']}/apps").json()["apps"][0]
@@ -298,9 +293,8 @@ class ApiTests(unittest.TestCase):
     def test_stop_session_updates_status(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            os.environ["CANARY_MOCK"] = "1"
             settings = Settings.from_env(root)
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 device = client.get("/api/devices").json()["devices"][0]
                 app_info = client.get(f"/api/devices/{device['device_id']}/apps").json()["apps"][0]
@@ -321,11 +315,10 @@ class ApiTests(unittest.TestCase):
     def test_session_without_client_activity_auto_stops(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            os.environ["CANARY_MOCK"] = "1"
             os.environ["CANARY_SESSION_CLIENT_TIMEOUT_SEC"] = "2"
             os.environ["CANARY_SESSION_CLIENT_CHECK_SEC"] = "1"
             settings = Settings.from_env(root)
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 device = client.get("/api/devices").json()["devices"][0]
                 app_info = client.get(f"/api/devices/{device['device_id']}/apps").json()["apps"][0]
@@ -355,11 +348,10 @@ class ApiTests(unittest.TestCase):
     def test_session_heartbeat_endpoint_keeps_session_alive(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
-            os.environ["CANARY_MOCK"] = "1"
             os.environ["CANARY_SESSION_CLIENT_TIMEOUT_SEC"] = "2"
             os.environ["CANARY_SESSION_CLIENT_CHECK_SEC"] = "1"
             settings = Settings.from_env(root)
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 device = client.get("/api/devices").json()["devices"][0]
                 app_info = client.get(f"/api/devices/{device['device_id']}/apps").json()["apps"][0]

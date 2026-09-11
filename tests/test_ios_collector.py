@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from canary.adapters.mock import MockAdapter
+from fake_ios import FakeIOSAdapter
 from canary.metric_catalog import ios_definitions
 from canary.schemas import AppInfo, CapturePlan, CollectionSample, DeviceInfo, ProcessTarget
 from canary.settings import Settings
@@ -14,14 +14,14 @@ async def test_ios_collector_emits_normalized_events_and_stops(tmp_path):
 
     settings = Settings.from_env(tmp_path)
     settings.sysmon_interval_ms = 20
-    device = DeviceInfo(device_id="mock", name="iPhone", cpu_core_count=6)
+    device = DeviceInfo(device_id="test-ios", name="iPhone", cpu_core_count=6)
     plan = CapturePlan(
         device=device,
         app=AppInfo(app_id="com.demo.app", name="Demo"),
         target=ProcessTarget(pid=123, process_name="com.demo.app"),
         definitions=ios_definitions(["cpu", "memory"]),
     )
-    collector = IOSCollector(plan, MockAdapter(), settings)
+    collector = IOSCollector(plan, FakeIOSAdapter(), settings)
     events = collector.events()
     samples = []
     try:
@@ -60,12 +60,12 @@ async def test_ios_recovery_window_excludes_outage_and_changes_epoch(tmp_path, m
     import canary.collectors.ios as module
 
     plan = CapturePlan(
-        device=DeviceInfo(device_id="mock", name="iPhone"),
+        device=DeviceInfo(device_id="test-ios", name="iPhone"),
         app=AppInfo(app_id="com.demo.app", name="Demo"),
         target=ProcessTarget(pid=123, process_name="com.demo.app"),
         definitions=ios_definitions(["network"]),
     )
-    collector = IOSCollector(plan, MockAdapter(), Settings.from_env(tmp_path))
+    collector = IOSCollector(plan, FakeIOSAdapter(), Settings.from_env(tmp_path))
     collector.clock = CollectionClock(start_monotonic_ns=0)
     now = [1_000_000_000]
     monkeypatch.setattr(module.time, "monotonic_ns", lambda: now[0])
@@ -86,12 +86,12 @@ async def test_ios_stop_flushes_energy_without_waiting_for_full_queue(tmp_path):
     from canary.collectors.ios import IOSCollector
 
     plan = CapturePlan(
-        device=DeviceInfo(device_id="mock", name="iPhone"),
+        device=DeviceInfo(device_id="test-ios", name="iPhone"),
         app=AppInfo(app_id="com.demo.app", name="Demo"),
         target=ProcessTarget(pid=123, process_name="com.demo.app"),
         definitions=ios_definitions(["energy"]),
     )
-    collector = IOSCollector(plan, MockAdapter(), Settings.from_env(tmp_path))
+    collector = IOSCollector(plan, FakeIOSAdapter(), Settings.from_env(tmp_path))
     await collector._record_app_energy_sample(3, "gauge", {}, "energy")
     for i in range(collector.queue.maxsize):
         collector.queue.put_nowait(i)

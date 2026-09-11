@@ -13,7 +13,7 @@ from typing import Any
 from ..schemas import AppInfo, DeviceInfo
 from ..metric_catalog import device_id_for
 from ..settings import Settings
-from ..utils import utc_now
+from ..utils import format_tunneld_command, utc_now
 from .base import (
     AdapterError,
     BaseMobileAdapter,
@@ -45,8 +45,7 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
     def _base_command(self) -> list[str]:
         return [self.python_bin, "-m", "pymobiledevice3", "--no-color"]
 
-    @staticmethod
-    def _classify_failure(stdout: str, stderr: str) -> Exception | None:
+    def _classify_failure(self, stdout: str, stderr: str) -> Exception | None:
         text = "\n".join(part for part in (stdout, stderr) if part).strip()
         if not text:
             return None
@@ -54,7 +53,7 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
             return TunnelRequiredError(
                 "iOS 17+ developer services require tunneld. "
                 "Please start it in a terminal first:\n"
-                "sudo python3 -m pymobiledevice3 remote tunneld"
+                f"{format_tunneld_command(self.python_bin)}"
             )
         if "Failed to access an invalid lockdown service" in text or "DeveloperDiskImage.dmg" in text:
             return DeveloperServicesError(
@@ -339,13 +338,11 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
         if self._tunneld_handle is not None:
             return self._tunneld_handle
         base = [*self._base_command(), "remote", "tunneld"]
+        if sys.platform != "win32":
+            base.insert(1, "-B")  # Keep sudo from writing root-owned __pycache__ into the virtual environment.
         # Windows 上没有 sudo，管理员权限由用户自行保证
         command = base if sys.platform == "win32" else ["sudo", "-n", *base]
-        manual_hint = (
-            "python -m pymobiledevice3 remote tunneld"
-            if sys.platform == "win32"
-            else "sudo python3 -m pymobiledevice3 remote tunneld"
-        )
+        manual_hint = format_tunneld_command(self.python_bin)
         process = await asyncio.create_subprocess_exec(
             *command,
             stdout=asyncio.subprocess.PIPE,

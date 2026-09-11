@@ -32,7 +32,6 @@ jobs:
       - name: Run tests
         env:
           PYTHONPATH: src
-          CANARY_MOCK: "1"
         run: |
           uv run --no-sync python -m pytest tests/ -v
 
@@ -64,13 +63,13 @@ jobs:
       - name: Install Chromium
         working-directory: frontend
         run: npx playwright install --with-deps chromium
-      - name: Run local Mock workflow
+      - name: Run local fixture workflow
         shell: bash
         run: |
           CANARY_CI_ROOT=$(mktemp -d)
           export CANARY_DATA_DIR="$CANARY_CI_ROOT/data"
           export CANARY_ARTIFACTS_DIR="$CANARY_CI_ROOT/artifacts"
-          PYTHONPATH=src CANARY_MOCK=1 CANARY_HOST=127.0.0.1 CANARY_PORT=18017 python -m canary.app > frontend/mock-server.log 2>&1 &
+          PYTHONPATH=src CANARY_HOST=127.0.0.1 CANARY_PORT=18017 python tests/e2e_server.py > frontend/test-server.log 2>&1 &
           CANARY_CI_PID=$!
           trap 'kill "$CANARY_CI_PID" 2>/dev/null || true' EXIT
           python - <<'PY'
@@ -84,7 +83,7 @@ jobs:
               except OSError:
                   time.sleep(0.1)
           else:
-              raise SystemExit("Mock service did not become ready")
+              raise SystemExit("Test service did not become ready")
           PY
           PLAYWRIGHT_BASE_URL=http://127.0.0.1:18017 npm --prefix frontend run test:e2e
       - name: Upload failure diagnostics
@@ -93,6 +92,6 @@ jobs:
         with:
           name: frontend-diagnostics
           path: |
-            frontend/mock-server.log
+            frontend/test-server.log
             frontend/test-results/
           if-no-files-found: ignore

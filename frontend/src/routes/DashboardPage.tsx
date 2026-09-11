@@ -207,7 +207,6 @@ export default function DashboardPage() {
   );
   const needsTunnel =
     selectedDevice?.platform === "ios" &&
-    state?.adapter_mode !== "mock" &&
     state?.tunneld_running === false &&
     Number.parseInt(selectedDevice?.os_version ?? "", 10) >= 17;
   const devicesSearching = refreshingDevices || devicesQuery.isFetching;

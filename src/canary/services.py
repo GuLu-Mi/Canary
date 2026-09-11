@@ -3,10 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import shlex
 import shutil
-import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +19,7 @@ from .reporting import ReportRenderer
 from .schemas import DeviceInfo, CaptureRequest, CapturePlan
 from .session_runner import SessionRunner as _SessionRunner
 from .settings import Settings
+from .utils import format_tunneld_command
 
 logger = logging.getLogger(__name__)
 
@@ -185,10 +183,7 @@ class SessionManager:
         return await self.adapter.tunneld_running()
 
     def tunneld_command(self) -> str:
-        command = [self.settings.pymobiledevice3_python, "-m", "pymobiledevice3", "remote", "tunneld"]
-        if sys.platform == "win32":
-            return subprocess.list2cmdline(command)
-        return shlex.join(["sudo", *command])
+        return format_tunneld_command(self.settings.pymobiledevice3_python)
 
     def get_session_detail(self, session_id: str, *, limit_per_metric: int | None = None) -> dict[str, Any]:
         session = self.db.get_session(session_id)

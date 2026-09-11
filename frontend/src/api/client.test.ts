@@ -35,7 +35,7 @@ describe("api token handling", () => {
       return new Response(
         JSON.stringify({
           ok: true,
-          adapter_mode: "mock",
+          adapter_mode: "pymobiledevice3",
           tunneld_running: true,
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },

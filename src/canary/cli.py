@@ -1,6 +1,6 @@
 """Interactive configuration wizard for local Canary use.
 
-Run canary-init to write .env, then start the app with canary.
+Optionally run uv run canary-init to write .env, then start with uv run --extra device canary.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def main() -> None:
             return
     _write_env_file(env_file, config)
     print(f"\n  Configuration saved to / 配置已保存至: {env_file}")
-    print("  To start / 启动命令: canary")
+    print("  To start / 启动命令: uv run --extra device canary")
     print(f"  Open / 访问: http://127.0.0.1:{config['CANARY_PORT']}\n")
 
 

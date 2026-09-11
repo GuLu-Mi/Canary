@@ -7,8 +7,6 @@ from .adapters.base import BaseMobileAdapter
 from .adapters.registry import ProviderRegistry
 from .adapters.ios import IOSProvider
 from .adapters.android import AndroidProvider
-from .adapters.android_mock import MockAndroidProvider
-from .adapters.mock import MockAdapter
 from .adapters.pymobiledevice3_cli import Pymobiledevice3CliAdapter
 from .db import Database
 from .event_bus import EventBus
@@ -30,10 +28,10 @@ class Runtime:
 def build_runtime(settings: Settings) -> Runtime:
     db = Database(settings.db_path)
     event_bus = EventBus()
-    adapter: BaseMobileAdapter = MockAdapter() if settings.mock_mode else Pymobiledevice3CliAdapter(settings)
+    adapter: BaseMobileAdapter = Pymobiledevice3CliAdapter(settings)
     reports = ReportRenderer(Path(__file__).resolve().parent / "templates")
     registry = ProviderRegistry(
-        [IOSProvider(adapter, settings), MockAndroidProvider(settings) if settings.mock_mode else AndroidProvider(settings)]
+        [IOSProvider(adapter, settings), AndroidProvider(settings)]
     )
     sessions = SessionManager(settings=settings, db=db, adapter=adapter, registry=registry, event_bus=event_bus, reports=reports)
     return Runtime(

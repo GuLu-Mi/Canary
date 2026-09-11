@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-import shlex
-import subprocess
-import sys
-
 from ..collectors.ios import IOSCollector
 from ..metric_catalog import GROUP_ORDER, ios_definitions
 from ..schemas import (
@@ -17,7 +13,7 @@ from ..schemas import (
     ProcessTarget,
     ProviderStatus,
 )
-from ..utils import utc_now_iso
+from ..utils import format_tunneld_command, utc_now_iso
 
 
 class IOSProvider:
@@ -29,8 +25,7 @@ class IOSProvider:
         self._apps = {}
 
     def tunnel_command(self):
-        command = [self.settings.pymobiledevice3_python, "-m", "pymobiledevice3", "remote", "tunneld"]
-        return subprocess.list2cmdline(command) if sys.platform == "win32" else shlex.join(["sudo", *command])
+        return format_tunneld_command(self.settings.pymobiledevice3_python)
 
     async def status(self):
         tunnel = await self.adapter.tunneld_running()

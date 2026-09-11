@@ -275,13 +275,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await websocket.accept()
         rt_instance = websocket.app.state.runtime
         queue = rt_instance.event_bus.subscribe(session_id)
+        tasks: list[asyncio.Task] = []
+
+        async def forward_events():
+            while True:
+                await websocket.send_json(await queue.get())
+
+        async def wait_for_disconnect():
+            while True:
+                if (await websocket.receive())["type"] == "websocket.disconnect":
+                    return
+
         try:
             rt_instance.sessions.touch_session_heartbeat(session_id)
             detail = rt_instance.sessions.get_session_detail(session_id)
             await websocket.send_json({"type": "snapshot", "detail": detail})
-            while True:
-                message = await queue.get()
-                await websocket.send_json(message)
+            tasks = [asyncio.create_task(forward_events()), asyncio.create_task(wait_for_disconnect())]
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
         except (WebSocketDisconnect, asyncio.CancelledError):
             pass
         except Exception:
@@ -289,7 +301,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             with suppress(Exception):
                 await websocket.close()
         finally:
-            rt_instance.event_bus.unsubscribe(session_id, queue)
+            for task in tasks:
+                task.cancel()
+            try:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                rt_instance.event_bus.unsubscribe(session_id, queue)
 
     return app
 

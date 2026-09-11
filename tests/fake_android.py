@@ -1,4 +1,4 @@
-"""Deterministic Android demo provider. This module never constructs an ADB client."""
+"""Test-only Android collection fixture; never constructs an ADB client."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ from datetime import datetime, timezone
 import time
 from typing import AsyncIterator
 
-from .android import AndroidProvider, android_definitions
-from ..metric_catalog import device_id_for
-from ..collectors.clock import CollectionClock
-from ..schemas import (
+from canary.adapters.android import AndroidProvider, android_definitions
+from canary.metric_catalog import device_id_for
+from canary.collectors.clock import CollectionClock
+from canary.schemas import (
     AppInfo,
     AppListResponse,
     AppMetadataResponse,
@@ -26,24 +26,24 @@ from ..schemas import (
 )
 
 
-class MockAndroidProvider(AndroidProvider):
+class FakeAndroidProvider(AndroidProvider):
     def __init__(self, settings):
         self.settings = settings
         device = DeviceInfo(
-            device_id=device_id_for("android", "canary-mock-android"),
+            device_id=device_id_for("android", "canary-test-android"),
             platform="android",
-            name="Mock Android",
-            model="Demo device",
+            name="Test Android",
+            model="Test device",
             os_version="16",
             api_level=36,
-            connection_type="mock",
+            connection_type="test_fixture",
             state="ready",
-            raw={"mock": True, "user_id": 0},
+            raw={"test_fixture": True, "user_id": 0},
         )
         self._devices = {device.device_id: device}
         self._app = AppInfo(
             app_id="com.example.canary",
-            name="Canary Demo",
+            name="Canary Test App",
             name_source="system",
             version="1",
             user_id=0,
@@ -61,7 +61,7 @@ class MockAndroidProvider(AndroidProvider):
         return ProviderStatus(
             platform="android",
             state="ready",
-            message="Synthetic Android demo; no phone connection",
+            message="Synthetic Android test; no phone connection",
         )
 
     async def discover(self) -> list[DeviceInfo]:
@@ -72,14 +72,14 @@ class MockAndroidProvider(AndroidProvider):
 
     async def list_apps(self, device: DeviceInfo) -> AppListResponse:
         if device.device_id not in self._devices:
-            raise ValueError("Unknown mock device")
+            raise ValueError("Unknown test device")
         return AppListResponse(apps=[self._app], user_id=0)
 
     async def app_metadata(self, device: DeviceInfo, app_id: str, user_id: int | None = None) -> AppMetadataResponse:
         await self.list_apps(device)
         if app_id != self._app.app_id or user_id not in (None, 0):
-            raise ValueError("Unknown mock application")
-        return AppMetadataResponse(app=self._app, state="ready", message="Synthetic demo application")
+            raise ValueError("Unknown test application")
+        return AppMetadataResponse(app=self._app, state="ready", message="Synthetic test application")
 
     async def capabilities(
         self,
@@ -99,7 +99,7 @@ class MockAndroidProvider(AndroidProvider):
                     group=group,
                     state="available",
                     definitions=metrics,
-                    message="Synthetic demo data",
+                    message="Synthetic test data",
                 )
             )
         capabilities.append(
@@ -122,17 +122,17 @@ class MockAndroidProvider(AndroidProvider):
     async def _validate_app_identity(self, device, app):
         await self.app_metadata(device, app.app_id, app.user_id)
         if (app.uid, app.version) != (self._app.uid, self._app.version):
-            raise ValueError("Mock application identity changed")
+            raise ValueError("Test application identity changed")
 
     async def processes(self, device, app):
         await self.app_metadata(device, app.app_id, app.user_id)
         return [self._target]
 
     async def create_collector(self, plan: CapturePlan):
-        return MockAndroidCollector(plan)
+        return FakeAndroidCollector(plan)
 
 
-class MockAndroidCollector:
+class FakeAndroidCollector:
     def __init__(self, plan: CapturePlan):
         self.plan = plan
         self.clock = CollectionClock()
@@ -151,7 +151,7 @@ class MockAndroidCollector:
             elapsed_sec=elapsed,
             state="collecting",
             source_epoch=0,
-            metadata={"mock": True},
+            metadata={"test_fixture": True},
         )
         previous = time.monotonic_ns()
         values = {
@@ -175,7 +175,7 @@ class MockAndroidCollector:
                     value=values[definition.metric_id],
                     quality="valid",
                     source_epoch=0,
-                    metadata={"mock": True},
+                    metadata={"test_fixture": True},
                 )
             previous = at
             try:
@@ -189,7 +189,7 @@ class MockAndroidCollector:
             elapsed_sec=elapsed,
             state="stopped",
             source_epoch=0,
-            metadata={"mock": True},
+            metadata={"test_fixture": True},
         )
 
     async def stop(self) -> None:

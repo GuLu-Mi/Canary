@@ -9,7 +9,7 @@ export const sessionDetailFixture = {
   session: {
     id: "session-1",
     session_name: "Baseline session",
-    device_id: "MOCK-00008140",
+    device_id: "TEST-IOS-0001",
     device_name: "测试 iPhone",
     app_id: "com.demo.shopping",
     app_name: "抖音",

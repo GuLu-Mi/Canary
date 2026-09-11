@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import os
 import tempfile
 import unittest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from canary.app import create_app
+from helpers import create_test_app
 from canary.settings import Settings
 from helpers import env_vars
 
@@ -16,19 +15,17 @@ class ApiAuthTests(unittest.TestCase):
     """Tests for the optional API Token authentication middleware."""
 
     def _make_client_with_token(self, temp_dir: Path, token: str) -> TestClient:
-        with env_vars(CANARY_MOCK="1", CANARY_API_TOKEN=token):
+        with env_vars(CANARY_API_TOKEN=token):
             settings = Settings.from_env(temp_dir)
-        app = create_app(settings)
+        app = create_test_app(settings)
         return TestClient(app)
 
     def test_no_token_configured_allows_all_requests(self):
         """When CANARY_API_TOKEN is not set, all requests pass."""
         with tempfile.TemporaryDirectory() as temp_dir:
-            with env_vars(CANARY_MOCK="1"):
-                # Ensure API_TOKEN is NOT set
-                os.environ.pop("CANARY_API_TOKEN", None)
+            with env_vars(CANARY_API_TOKEN=""):
                 settings = Settings.from_env(Path(temp_dir))
-            app = create_app(settings)
+            app = create_test_app(settings)
             with TestClient(app) as client:
                 resp = client.get("/api/devices")
                 self.assertEqual(resp.status_code, 200)

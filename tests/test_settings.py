@@ -23,13 +23,6 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(settings.base_dir, custom_root.resolve())
         self.assertEqual(settings.db_path, (custom_root / "data" / "platform.sqlite3").resolve())
 
-    def test_mock_mode_from_env(self):
-        """Set CANARY_MOCK=1, verify settings.mock_mode is True."""
-        with tempfile.TemporaryDirectory() as temp_dir:
-            with env_vars(CANARY_MOCK="1"):
-                settings = Settings.from_env(Path(temp_dir))
-            self.assertTrue(settings.mock_mode)
-
     def test_api_token_from_env(self):
         """Set CANARY_API_TOKEN=secret, verify settings.api_token is 'secret'."""
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -52,10 +45,10 @@ class SettingsTests(unittest.TestCase):
     def test_dotenv_provides_local_settings(self):
         with tempfile.TemporaryDirectory() as temp_dir, patch.dict(os.environ, {}, clear=True):
             root = Path(temp_dir)
-            (root / ".env").write_text("CANARY_PORT=8123\nCANARY_MOCK=1\n", encoding="utf-8")
+            (root / ".env").write_text("CANARY_PORT=8123\nCANARY_PREFER_TUNNEL=0\n", encoding="utf-8")
             settings = Settings.from_env(root)
             self.assertEqual(settings.port, 8123)
-            self.assertTrue(settings.mock_mode)
+            self.assertFalse(settings.prefer_tunnel_for_ios17)
             self.assertEqual(settings.host, "127.0.0.1")
 
     def test_environment_overrides_dotenv(self):

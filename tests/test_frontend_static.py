@@ -6,16 +6,14 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from canary.app import create_app
+from helpers import create_test_app
 from canary.settings import Settings
-from helpers import env_vars
 
 
 class FrontendStaticTests(unittest.TestCase):
     def test_index_serves_spa_shell(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            with env_vars(CANARY_MOCK="1"):
-                app = create_app(Settings.from_env(Path(temp_dir)))
+            app = create_test_app(Settings.from_env(Path(temp_dir)))
             with TestClient(app) as client:
                 response = client.get("/")
                 self.assertEqual(response.status_code, 200)
@@ -23,8 +21,7 @@ class FrontendStaticTests(unittest.TestCase):
 
     def test_reports_list_serves_spa_shell(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            with env_vars(CANARY_MOCK="1"):
-                app = create_app(Settings.from_env(Path(temp_dir)))
+            app = create_test_app(Settings.from_env(Path(temp_dir)))
             with TestClient(app) as client:
                 response = client.get("/reports")
                 self.assertEqual(response.status_code, 200)
@@ -32,8 +29,7 @@ class FrontendStaticTests(unittest.TestCase):
 
     def test_bootstrap_returns_local_capture_state(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            with env_vars(CANARY_MOCK="1"):
-                app = create_app(Settings.from_env(Path(temp_dir)))
+            app = create_test_app(Settings.from_env(Path(temp_dir)))
             with TestClient(app) as client:
                 response = client.get("/api/bootstrap")
                 self.assertEqual(response.status_code, 200)

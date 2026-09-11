@@ -54,8 +54,8 @@ class MockWebSocket {
 }
 
 function mockDashboardApi({
-  adapterMode = "mock",
-  tunneldRunning = () => false,
+  adapterMode = "pymobiledevice3",
+  tunneldRunning = () => true,
   startError = "",
   devices = [],
   bootstrapError = false,
@@ -85,7 +85,7 @@ function mockDashboardApi({
         adapter_mode: adapterMode,
         tunneld_running: tunneldRunning(),
         tunneld_command:
-          "sudo /test/Canary/.venv/bin/python -m pymobiledevice3 remote tunneld",
+          "sudo /test/Canary/.venv/bin/python -B -m pymobiledevice3 remote tunneld",
         default_metrics: ["cpu", "memory", "fps", "network", "energy"],
         session_heartbeat_interval_sec: 15,
       });
@@ -124,7 +124,7 @@ function mockDashboardApi({
     if (url.pathname === "/api/devices") {
       return jsonResponse({devices:devices.map(device=>({platform:"ios",state:"ready",...device})),providers:[]});
     }
-    if (url.pathname.endsWith("/capabilities")) return jsonResponse({device_id:"mock-device-1",app_id:"com.example.app",capabilities:["cpu","memory","fps","network","energy"].map(group=>({group,state:"available",definitions:[]})),processes:[]});
+    if (url.pathname.endsWith("/capabilities")) return jsonResponse({device_id:"test-device-1",app_id:"com.example.app",capabilities:["cpu","memory","fps","network","energy"].map(group=>({group,state:"available",definitions:[]})),processes:[]});
     if (url.pathname.endsWith("/metadata")) return jsonResponse({app:apps[0],state:"ready"});
     if (url.pathname.includes("/apps")) {
       return jsonResponse({apps,user_id:null});
@@ -203,11 +203,11 @@ describe("DashboardPage", () => {
   it("offers and submits the five supported metrics in capture order", async () => {
     const fetchMock = mockDashboardApi({
       devices: [
-        { device_id: "mock-device-1", name: "Mock iPhone", os_version: "27.0" },
+        { device_id: "test-device-1", name: "Test iPhone", os_version: "27.0" },
       ],
     });
     render(<DashboardPage />, { wrapper });
-    await screen.findByRole("button", { name: /Mock iPhone/ });
+    await screen.findByRole("button", { name: /Test iPhone/ });
     const names = ["CPU", "内存", "屏幕帧率", "网络", "耗电"];
     expect(
       screen
@@ -419,8 +419,8 @@ describe("DashboardPage", () => {
     const fetchMock = mockDashboardApi({
       devices: [
         {
-          device_id: "mock-device-1",
-          name: "Mock iPhone",
+          device_id: "test-device-1",
+          name: "Test iPhone",
           model: "iPhone",
           os_version: "17.5",
           connection_type: "USB",
@@ -431,11 +431,11 @@ describe("DashboardPage", () => {
 
     render(<DashboardPage />, { wrapper });
 
-    expect((await screen.findAllByText(/Mock iPhone/)).length).toBeGreaterThan(
+    expect((await screen.findAllByText(/Test iPhone/)).length).toBeGreaterThan(
       0,
     );
     fireEvent.change(screen.getByPlaceholderText("例如：5.7版本"), {
-      target: { value: "E2E Mock Session" },
+      target: { value: "E2E Test Session" },
     });
     await selectApp();
     fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
@@ -482,7 +482,7 @@ describe("DashboardPage", () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     render(<DashboardPage />, { wrapper });
     const command =
-      "sudo /test/Canary/.venv/bin/python -m pymobiledevice3 remote tunneld";
+      "sudo /test/Canary/.venv/bin/python -B -m pymobiledevice3 remote tunneld";
     expect(await screen.findByText(command)).toBeVisible();
     expect(screen.getByRole("button", { name: "开始采集" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "复制命令" }));
@@ -499,11 +499,11 @@ describe("DashboardPage", () => {
 
   it("keeps a failed start in the form so instructions remain readable and retryable", async () => {
     mockDashboardApi({
-      devices: [{ device_id: "mock-device-1", name: "Mock iPhone" }],
+      devices: [{ device_id: "test-device-1", name: "Test iPhone" }],
       startError: "请先启用设备开发者模式，再重试采集",
     });
     render(<DashboardPage />, { wrapper });
-    await screen.findByRole("button", { name: /Mock iPhone/ });
+    await screen.findByRole("button", { name: /Test iPhone/ });
     await selectApp();
     fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
     const error = await screen.findByRole("alert");
@@ -545,11 +545,11 @@ describe("DashboardPage", () => {
   it("keeps a stop control if the initial detail request fails after creation", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     mockDashboardApi({
-      devices: [{ device_id: "mock-device-1", name: "Mock iPhone" }],
+      devices: [{ device_id: "test-device-1", name: "Test iPhone" }],
       detailError: true,
     });
     render(<DashboardPage />, { wrapper });
-    await screen.findByRole("button", { name: /Mock iPhone/ });
+    await screen.findByRole("button", { name: /Test iPhone/ });
     await selectApp();
     fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -561,7 +561,7 @@ describe("DashboardPage", () => {
 
 describe('Android device preparation', () => {
  it('never requires iOS tunneld on Android 16 and restores the prompt after switching to iOS', async () => {
-  mockDashboardApi({adapterMode:'local',devices:[{device_id:'android-1',platform:'android',name:'Galaxy S25 Ultra',os_version:'16'},{device_id:'ios-1',platform:'ios',name:'My iPhone',os_version:'27'}]});
+  mockDashboardApi({adapterMode:'pymobiledevice3',tunneldRunning:()=>false,devices:[{device_id:'android-1',platform:'android',name:'Galaxy S25 Ultra',os_version:'16'},{device_id:'ios-1',platform:'ios',name:'My iPhone',os_version:'27'}]});
   render(<DashboardPage/>,{wrapper});
   expect(await screen.findByRole('button',{name:/Galaxy S25 Ultra.*Android 16/})).toBeVisible();
   expect(screen.queryByText(/sudo \/test/)).not.toBeInTheDocument();

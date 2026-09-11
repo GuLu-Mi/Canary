@@ -40,10 +40,10 @@ test("local sessions can be captured, stopped, reported, compared, and deleted",
   try {
     await page.goto("/");
     await expect(
-      page.getByRole("button", { name: /Mock iPhone/ }),
+      page.getByRole("button", { name: /Test iPhone/ }),
     ).toBeVisible();
     await page.getByRole("button", { name: /请选择应用/ }).click();
-    await page.getByRole("option", { name: /Demo Shop/ }).click();
+    await page.getByRole("option", { name: /Test Shop/ }).click();
 
     for (const name of names) {
       await page.getByPlaceholder("例如：5.7版本").fill(name);
@@ -284,7 +284,7 @@ test("missing tunnel instructions can be copied and remain until a successful re
 }, testInfo) => {
   let running = false;
   const command =
-    "sudo '/Applications/Canary Project/.venv/bin/python' -m pymobiledevice3 remote tunneld";
+    "sudo '/Applications/Canary Project/.venv/bin/python' -B -m pymobiledevice3 remote tunneld";
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.route("**/api/bootstrap", (route) =>
     route.fulfill({
@@ -345,7 +345,7 @@ test("missing tunnel instructions can be copied and remain until a successful re
   ).toBeEnabled();
 });
 
-test('Android mock capture starts with immediately selectable metrics and preserves source definitions', async ({page,request},testInfo) => {
+test('Android test capture starts with immediately selectable metrics and preserves source definitions', async ({page,request},testInfo) => {
  test.setTimeout(45_000);
  const preparationRequests: string[]=[];
  page.on('request', request=>{if(/\/capabilities|\/preflight/.test(new URL(request.url()).pathname)) preparationRequests.push(request.url());});
@@ -353,7 +353,7 @@ test('Android mock capture starts with immediately selectable metrics and preser
  await page.locator('#device-trigger').click();
  await page.getByRole('option',{name:/Android|Galaxy/}).click();
  await page.getByRole('button',{name:'请选择应用'}).click();
- await page.getByRole('option',{name:/Canary Demo/}).click();
+ await page.getByRole('option',{name:/Canary Test App/}).click();
  await expect(page.getByRole('checkbox',{name:'CPU',exact:true})).toBeChecked();
  await expect(page.getByRole('checkbox',{name:'内存',exact:true})).toBeChecked();
  await expect(page.getByRole('checkbox',{name:'屏幕帧率',exact:true})).toBeChecked();

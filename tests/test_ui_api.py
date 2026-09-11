@@ -5,20 +5,19 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from canary.app import create_app
+from helpers import create_test_app
 from canary.schemas import CaptureRequest
 from canary.settings import Settings
 
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("CANARY_MOCK", "1")
     monkeypatch.setenv("CANARY_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("CANARY_ARTIFACTS_DIR", str(tmp_path / "artifacts"))
     monkeypatch.delenv("CANARY_API_TOKEN", raising=False)
     settings = Settings.from_env(tmp_path)
     settings.pymobiledevice3_python = "/Users/test/Canary Project/.venv/bin/python"
-    with TestClient(create_app(settings)) as test_client:
+    with TestClient(create_test_app(settings)) as test_client:
         yield test_client
 
 
@@ -28,12 +27,12 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         (
             "darwin",
             "/Users/test/Canary Project/.venv/bin/python",
-            "sudo '/Users/test/Canary Project/.venv/bin/python' -m pymobiledevice3 remote tunneld",
+            "sudo '/Users/test/Canary Project/.venv/bin/python' -B -m pymobiledevice3 remote tunneld",
         ),
         (
             "linux",
             "/opt/Canary Project/.venv/bin/python",
-            "sudo '/opt/Canary Project/.venv/bin/python' -m pymobiledevice3 remote tunneld",
+            "sudo '/opt/Canary Project/.venv/bin/python' -B -m pymobiledevice3 remote tunneld",
         ),
         (
             "win32",
@@ -60,7 +59,7 @@ def test_session_tunnel_preflight_uses_configured_python(client):
             )
     assert response.status_code == 400
     assert response.json()["detail"].splitlines()[-1] == (
-        "sudo '/Users/test/Canary Project/.venv/bin/python' -m pymobiledevice3 remote tunneld"
+        "sudo '/Users/test/Canary Project/.venv/bin/python' -B -m pymobiledevice3 remote tunneld"
     )
     assert client.app.state.runtime.db.list_sessions() == []
 

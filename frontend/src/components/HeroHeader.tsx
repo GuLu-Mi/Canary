@@ -13,11 +13,7 @@ export function HeroHeader({
     <details className="connection-status">
       <summary>
         <span className="dot" />
-        {state.adapter_mode === "mock"
-          ? "模拟模式"
-          : state.adapter_mode === "-"
-            ? "连接本地服务…"
-            : "本地连接"}
+        {state.adapter_mode === "-" ? "连接本地服务…" : "本地连接"}
       </summary>
       <div className="connection-panel">
         <p>
@@ -29,19 +25,15 @@ export function HeroHeader({
             {state.tunneld_running ? "已启动" : "未启动"}
           </strong>
         </p>
-        {state.adapter_mode === "mock" ? (
-          <p className="muted">当前使用模拟设备与数据。</p>
-        ) : (
-          <button
-            id="start-tunnel-btn"
-            className="secondary-btn"
-            type="button"
-            disabled={busy || state.tunneld_running}
-            onClick={onStartTunnel}
-          >
-            {busy ? "正在启动…" : "启动 iOS 设备隧道"}
-          </button>
-        )}
+        <button
+          id="start-tunnel-btn"
+          className="secondary-btn"
+          type="button"
+          disabled={busy || state.tunneld_running}
+          onClick={onStartTunnel}
+        >
+          {busy ? "正在启动…" : "启动 iOS 设备隧道"}
+        </button>
       </div>
     </details>
   );

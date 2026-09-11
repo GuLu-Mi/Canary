@@ -154,7 +154,7 @@
           <div><dt>开始时间</dt><dd>{{ session.started_at or "-" }}</dd></div>
           <div><dt>结束时间</dt><dd>{{ session.ended_at or "-" }}</dd></div>
         </dl>
-        {% if session.target %}<p class="metric-provenance">采集目标：{{ session.target.process_name }} · PID {{ session.target.pid }}{% if session.target.app_version %} · 应用版本 {{ session.target.app_version }}{% endif %}</p>{% if session.target.layer_id %}<p class="metric-provenance">初始内容图层：{{ session.target.layer_id }}</p>{% endif %}{% endif %}
+        {% if session.target %}<p class="metric-provenance">采集目标：{{ session.target.process_name }} · PID {{ session.target.pid }}{% if session.target.app_version %} · 应用版本 {{ session.target.app_version }}{% endif %}</p>{% endif %}
         {% if session.error_message %}<p class="failure">{{ session.error_message }}</p>{% endif %}
       </section>
 

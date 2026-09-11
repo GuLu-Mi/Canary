@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import ast
 import json
+import shlex
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -9,6 +12,15 @@ from typing import Any
 
 DISPLAY_TZ = timezone(timedelta(hours=8))
 DISPLAY_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
+def format_tunneld_command(python_bin: str) -> str:
+    """Format a recovery command using Canary's configured Python interpreter."""
+    command = [python_bin, "-m", "pymobiledevice3", "remote", "tunneld"]
+    if sys.platform == "win32":
+        return subprocess.list2cmdline(command)
+    command.insert(1, "-B")  # sudo must not leave root-owned bytecode in the virtual environment.
+    return shlex.join(["sudo", *command])
 
 
 def utc_now() -> datetime:

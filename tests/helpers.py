@@ -5,6 +5,10 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable, Generator
+from unittest.mock import patch
+
+from fake_android import FakeAndroidProvider
+from fake_ios import FakeIOSAdapter
 
 from fastapi.testclient import TestClient
 
@@ -51,15 +55,28 @@ def env_vars(**kwargs: str) -> Generator[None, None, None]:
 
 
 def make_test_settings(temp_dir: Path) -> Settings:
-    """Create a Settings instance with mock mode enabled and temp directory."""
-    with env_vars(CANARY_MOCK="1"):
+    """Create ordinary settings with all writable paths inside the test directory."""
+    with env_vars(CANARY_DATA_DIR=str(temp_dir / "data"), CANARY_ARTIFACTS_DIR=str(temp_dir / "artifacts")):
         return Settings.from_env(temp_dir)
 
 
+def create_test_app(settings: Settings):
+    """Explicitly replace device construction for this app only, never globally.
+
+    The iOS fixture reports a running tunnel so normal UI/preflight rules apply.
+    Production wiring is exercised separately in test_runtime.py.
+    """
+    with (
+        patch("canary.runtime.Pymobiledevice3CliAdapter", return_value=FakeIOSAdapter()),
+        patch("canary.runtime.AndroidProvider", FakeAndroidProvider),
+    ):
+        return create_app(settings)
+
+
 def make_test_client(temp_dir: Path) -> tuple[TestClient, Settings]:
-    """Create a TestClient with mock settings."""
+    """Create a client with explicitly selected test-only device fixtures."""
     settings = make_test_settings(temp_dir)
-    app = create_app(settings)
+    app = create_test_app(settings)
     return TestClient(app), settings
 
 

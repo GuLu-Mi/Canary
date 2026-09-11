@@ -37,8 +37,12 @@ canary = [
   "templates/*.html",
   "report_assets/*.js",
   "web/index.html",
-  "web/assets/*",
+  "web/assets/*.js",
+  "web/assets/*.css",
 ]
+
+[tool.setuptools.exclude-package-data]
+canary = ["web/assets/*.map"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "strict"

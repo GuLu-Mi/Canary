@@ -22,6 +22,13 @@ const { chromium } = require('../frontend/node_modules/playwright');
     }));
     const initial = await state();
     assert(initial.length >= 2, 'Fixture needs two metric tracks');
+    const emptyTracks = page.locator('.track .empty-chart');
+    const emptyTrackCount = await emptyTracks.count();
+    assert(emptyTrackCount > 0, 'Fixture must also cover metrics without samples');
+    for (const empty of await emptyTracks.all()) {
+      assert(await empty.isVisible(), 'Missing-data message must remain visible on screen');
+      assert.equal((await empty.textContent()).trim(), '本次采集没有可用数据');
+    }
     assert(initial.every(chart => chart.max === 190), 'Ended session must stop at 190 seconds, even with a late sample');
     const first = page.locator('.report-echart').first();
     const bounds = await first.boundingBox();
@@ -75,14 +82,27 @@ const { chromium } = require('../frontend/node_modules/playwright');
     for (const width of [703, 725]) {
       await page.setViewportSize({ width, height: 1000 });
       const printBounds = await page.evaluate(() => [...document.querySelectorAll('.track')].map(track => {
+        const empty = track.querySelector('.empty-chart');
+        if (empty) {
+          const rect = empty.getBoundingClientRect();
+          const style = getComputedStyle(empty);
+          return { kind: 'empty', text: empty.textContent.trim(), visible: rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none' };
+        }
         const svg = [...track.querySelectorAll('svg')].find(node => node.getBoundingClientRect().width > 0);
         if (!svg) return null;
         const rect = svg.getBoundingClientRect();
         const plot = track.querySelector('.track-plot').getBoundingClientRect();
-        return { width: rect.width, left: rect.left, right: rect.right, plotLeft: plot.left, plotRight: plot.right, viewBox: svg.getAttribute('viewBox'), text: svg.textContent };
+        return { kind: 'chart', width: rect.width, left: rect.left, right: rect.right, plotLeft: plot.left, plotRight: plot.right, viewBox: svg.getAttribute('viewBox'), text: svg.textContent };
       }));
       assert(printBounds.every(Boolean), 'Each metric must remain visible when printed');
+      assert.equal(printBounds.filter(bounds => bounds.kind === 'chart').length, initial.length, 'Every populated metric must retain its print chart');
+      assert.equal(printBounds.filter(bounds => bounds.kind === 'empty').length, emptyTrackCount);
       for (const bounds of printBounds) {
+        if (bounds.kind === 'empty') {
+          assert(bounds.visible, 'Missing-data message must remain visible when printed');
+          assert.equal(bounds.text, '本次采集没有可用数据');
+          continue;
+        }
         assert(bounds.width > 350 && bounds.left >= bounds.plotLeft && bounds.right <= bounds.plotRight + 0.5, 'Whole SVG must fit within its printed track');
         assert(bounds.viewBox, 'Responsive print SVG requires a complete viewBox');
         assert(bounds.text.includes('3分10秒'), 'Print chart must include the actual session endpoint');

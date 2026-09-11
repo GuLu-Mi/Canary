@@ -27,7 +27,6 @@ class Settings:
     artifacts_dir: Path
     db_path: Path
     reports_dir: Path
-    mock_mode: bool
     device_selector_mode: str
     prefer_tunnel_for_ios17: bool
     auto_start_tunneld: bool
@@ -67,7 +66,6 @@ class Settings:
             artifacts_dir=artifacts_dir,
             db_path=data_dir / "platform.sqlite3",
             reports_dir=artifacts_dir / "reports",
-            mock_mode=_read_bool("CANARY_MOCK", False),
             device_selector_mode=device_selector_mode,
             prefer_tunnel_for_ios17=_read_bool("CANARY_PREFER_TUNNEL", True),
             auto_start_tunneld=_read_bool("CANARY_AUTO_START_TUNNELD", False),

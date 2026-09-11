@@ -1,185 +1,151 @@
-# 贡献指南 / Contributing Guide
+# 贡献指南
 
-[中文](#中文) | [English](#english)
+安装和使用步骤见 [使用指南](GETTING_STARTED.md)。以下说明开发环境、测试流程和提交要求。
 
----
+## 开发环境
 
-## 中文
+依赖：Git、uv、Node.js 22。
 
-感谢你对本项目的关注！欢迎提交 Issue 和 Pull Request。
-
-### 开发环境搭建
+Fork 并克隆仓库后，在项目目录执行：
 
 ```bash
-# 1. Fork 并克隆项目
-git clone https://github.com/GuLu-Mi/Canary/.git
-cd canary
-
-# 2. 创建虚拟环境
-python3 -m venv .venv
-source .venv/bin/activate
-
-# 3. 安装开发依赖
-pip install -e ".[device,test]"
-npm --prefix frontend install
-
-# 4. 验证安装
-npm --prefix frontend run test
-PYTHONPATH=src pytest -v
+uv sync --locked --extra device --extra test
+npm --prefix frontend ci
 ```
 
-### 运行测试
+Python 和前端依赖分别由 `uv.lock`、`frontend/package-lock.json` 固定。测试命令使用 `uv run --no-sync`，复用已安装的开发依赖。
 
-CI 使用 `uv.lock` 固定 Python 依赖。需要复现同一环境时，运行 `uv sync --locked --extra device --extra test`，再使用 `.venv` 中的 Python 执行下面的命令。
-
-```bash
-# 运行所有测试
-PYTHONPATH=src pytest -v
-
-# 运行单个测试文件
-PYTHONPATH=src pytest tests/test_database.py -v
-
-# 使用 Mock 模式运行 API 测试
-CANARY_MOCK=1 PYTHONPATH=src pytest tests/test_api.py -v
-
-# 前端单元测试
-npm --prefix frontend run test
-
-# 前端生产构建
-npm --prefix frontend run build
-
-# E2E 测试需先启动 Mock 后端
-PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app
-npm --prefix frontend run test:e2e
-```
-
-### 同步 OpenAPI 类型
-
-修改了 `src/canary/schemas.py` 或任何 API 路由的 `response_model` 后，请重新生成前端 TS 类型：
+## 测试与构建
 
 ```bash
+uv run --no-sync python -m pytest -q
+npm --prefix frontend test
 npm --prefix frontend run generate:api
-```
-
-该命令会：
-
-1. 调用 `scripts/export_openapi.py` 导出最新 OpenAPI schema 到 `frontend/src/api/openapi.json`
-2. 通过 `openapi-typescript` 生成 `frontend/src/api/schema.ts`
-
-PR 提交时请把更新后的 `openapi.json` 和 `schema.ts` 一并提交。
-
-### 代码规范
-
-- Python 代码遵循 PEP 8
-- 使用类型注解（Type Hints）
-- 函数和类需要有 docstring
-- 测试文件命名格式：`test_<模块名>.py`
-
-### 提交 PR 流程
-
-1. 从 `main` 分支创建新分支：`git checkout -b feature/your-feature`
-2. 进行修改并确保测试通过
-3. 提交时写清楚 commit message
-4. 推送到你的 fork 并创建 Pull Request
-5. 在 PR 描述中说明改了什么、为什么改
-
-### 报告 Bug
-
-请在 Issue 中提供：
-
-- Python 版本和操作系统
-- pymobiledevice3 版本
-- iOS 设备型号和系统版本
-- 复现步骤
-- 错误日志
-
----
-
-## English
-
-Thanks for your interest in this project! Issues and Pull Requests are welcome.
-
-### Development Setup
-
-```bash
-# 1. Fork and clone
-git clone https://github.com/GuLu-Mi/Canary/.git
-cd canary
-
-# 2. Create virtual environment
-python3 -m venv .venv
-source .venv/bin/activate
-
-# 3. Install dependencies
-pip install -e ".[device,test]"
-npm --prefix frontend install
-
-# 4. Verify installation
-npm --prefix frontend run test
-PYTHONPATH=src pytest -v
-```
-
-### Running Tests
-
-CI installs Python dependencies from `uv.lock`. To reproduce that environment, run `uv sync --locked --extra device --extra test`, then use the Python interpreter in `.venv` for the commands below.
-
-```bash
-# Run all tests
-PYTHONPATH=src pytest -v
-
-# Run a single test file
-PYTHONPATH=src pytest tests/test_database.py -v
-
-# Run API tests with Mock mode
-CANARY_MOCK=1 PYTHONPATH=src pytest tests/test_api.py -v
-
-# Frontend unit tests
-npm --prefix frontend run test
-
-# Frontend production build
 npm --prefix frontend run build
-
-# E2E tests need the Mock backend running first
-PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app
-npm --prefix frontend run test:e2e
 ```
 
-### Sync OpenAPI Types
+修改 API 路由或 schema 后，重新生成并提交 `frontend/src/api/openapi.json` 和 `frontend/src/api/schema.ts`。
 
-After editing `src/canary/schemas.py` or any route's `response_model`, regenerate the frontend TS types:
+前端构建输出到 `src/canary/web/`，随 Python 包分发。修改前端时需同时提交源码和构建产物；source map 仅用于本地调试，不包含在安装包中。
+
+### 浏览器测试
+
+安装 Playwright Chromium：
 
 ```bash
-npm --prefix frontend run generate:api
+cd frontend
+npx playwright install chromium
+cd ..
 ```
 
-This command:
+在项目根目录启动测试服务：
 
-1. Calls `scripts/export_openapi.py` to dump the latest OpenAPI schema to `frontend/src/api/openapi.json`.
-2. Runs `openapi-typescript` to regenerate `frontend/src/api/schema.ts`.
+```bash
+PYTHONPATH=src CANARY_PORT=8767 uv run --no-sync python tests/e2e_server.py
+```
 
-Please commit the refreshed `openapi.json` and `schema.ts` together with your PR.
+在另一个终端运行：
 
-### Code Style
+```bash
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:8767 npm --prefix frontend run test:e2e
+```
 
-- Follow PEP 8 for Python code
-- Use type hints
-- Write docstrings for functions and classes
-- Test file naming: `test_<module_name>.py`
+测试服务使用 `tests/` 中的设备替身，默认写入临时目录。`CANARY_DATA_DIR` 和 `CANARY_ARTIFACTS_DIR` 会覆盖默认路径，运行测试时应使用独立目录。测试结束后按 `Ctrl+C` 退出服务。
 
-### Pull Request Process
+离线报告与打印布局检查：
 
-1. Create a branch from `main`: `git checkout -b feature/your-feature`
-2. Make your changes and ensure all tests pass
-3. Write clear commit messages
-4. Push to your fork and create a Pull Request
-5. Describe what changed and why in the PR description
+```bash
+CANARY_TEST_REPORT_BROWSER=1 uv run --no-sync python -m pytest tests/test_report.py -q
+```
 
-### Bug Reports
+该检查需要 Chromium，覆盖离线打开、图表缩放、结束时间和 A4 / Letter 打印布局。
 
-Please include in your Issue:
+### 前端热更新
 
-- Python version and OS
-- pymobiledevice3 version
-- iOS device model and version
-- Steps to reproduce
-- Error logs
+启动 Python 服务后，在另一个终端执行：
+
+```bash
+npm --prefix frontend run dev
+```
+
+开发页面地址为 `http://127.0.0.1:5173`，API 和 WebSocket 代理到 `8000`。修改后端端口时，需同步调整 `frontend/vite.config.ts` 和 `frontend/.env.development` 中的报告地址。
+
+### 依赖审计
+
+```bash
+# 运行依赖
+npm --prefix frontend audit --omit=dev --registry=https://registry.npmjs.org
+
+# 包含开发依赖
+npm --prefix frontend audit --registry=https://registry.npmjs.org
+```
+
+Vite、Vitest 等开发依赖仍有待处理的安全告警，部分修复涉及主版本升级。这些依赖不随 Python 运行环境安装。开发服务应仅监听本机，依赖升级需通过测试、构建和 API 类型检查。
+
+<a id="configuration"></a>
+## 可选配置
+
+在项目根目录创建 `.env`，参考 [.env.example](.env.example)。环境变量优先于 `.env`，修改后重启服务。
+
+例如修改端口：
+
+```dotenv
+CANARY_PORT=8001
+```
+
+启动命令仍为 `uv run --extra device canary`，访问地址以启动日志为准。
+
+| 变量 | 默认值 / 用途 |
+| --- | --- |
+| `CANARY_HOST` | `127.0.0.1` |
+| `CANARY_PORT` | `8000` |
+| `CANARY_DATA_DIR` | 项目 `data/`，存放 SQLite 数据库 |
+| `CANARY_ARTIFACTS_DIR` | 项目 `artifacts/`，报告位于其 `reports/` 子目录 |
+| `CANARY_ADB_PATH` | ADB 可执行文件的绝对路径，默认自动查找 |
+| `CANARY_AAPT2_PATH` | aapt2 可执行文件的绝对路径，用于 Android 应用名解析 |
+| `CANARY_PYTHON` | 运行 pymobiledevice3 的解释器，默认为当前虚拟环境 |
+| `CANARY_SYSMON_INTERVAL_MS` | `1000`，iOS sysmon 采样间隔 |
+| `CANARY_SESSION_CLIENT_TIMEOUT_SEC` | `90`，页面心跳超时时间 |
+
+也可运行 `uv run --extra device canary-init` 交互配置端口。
+
+ADB / aapt2 按显式配置、PATH、Android SDK 环境变量、macOS 默认 SDK 目录的顺序查找。自定义数据目录前，应结束采集并完成备份。
+
+## 代码结构
+
+```text
+src/canary/
+  adapters/          设备发现、应用查询与采集准备
+  collectors/        数据读取、解析与采样事件
+  session_runner.py  任务生命周期、持久化与报告生成
+  db.py              SQLite 存储
+  app.py             HTTP / WebSocket 接口
+  templates/         报告模板
+  report_assets/     离线报告图表库
+  web/               前端构建产物
+frontend/src/        React / TypeScript 源码
+tests/               Python 测试、设备数据 fixture 与测试服务
+frontend/e2e/        浏览器测试
+```
+
+采集器输出标准样本、指标状态和日志事件。数据不可用时保留缺口与原因；指标来源或范围变化时需明确标记。修改指标定义时，同步检查实时曲线、档案、报告和对比功能。
+
+## Pull Request
+
+- 从最新 `main` 创建分支。
+- 说明改动原因、行为变化和测试结果。
+- 提交更新后的 API 类型及前端构建产物。
+- 设备相关改动附上机型、系统、应用和测试场景。
+- 不提交 `.env`、采集数据、报告或未脱敏的设备诊断文件。
+
+<a id="feedback"></a>
+## 问题反馈
+
+通过 [GitHub Issues](https://github.com/GuLu-Mi/Canary/issues) 提交问题，建议包含：
+
+- 项目版本或 commit。
+- 电脑系统、手机型号及系统版本。
+- 被测应用、复现步骤、预期行为与实际结果。
+- 相关指标状态、会话事件和终端日志。
+
+上传日志或报告前，移除序列号、账户信息等敏感内容。
