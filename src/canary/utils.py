@@ -8,8 +8,6 @@ from typing import Any
 
 
 DISPLAY_TZ = timezone(timedelta(hours=8))
-# 保留旧名称以兼容外部引用
-BEIJING_TZ = DISPLAY_TZ
 DISPLAY_TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
@@ -56,25 +54,6 @@ def beijing_now_text() -> str:
     return utc_now().astimezone(DISPLAY_TZ).strftime(DISPLAY_TIME_FORMAT)
 
 
-def format_session_display_name(session_name: str | None, bundle_id: str | None, device_udid: str | None) -> str | None:
-    if not session_name:
-        return session_name
-    base = bundle_id or device_udid
-    if not base:
-        return session_name
-    prefix = f"{base} @ "
-    if not session_name.startswith(prefix):
-        return session_name
-    suffix = session_name[len(prefix) :].strip()
-    # Only rewrite auto-generated ISO-like names, not user-entered custom names.
-    if "T" not in suffix and "Z" not in suffix and "+" not in suffix[10:] and "-" not in suffix[10:]:
-        return session_name
-    formatted = format_beijing_time(suffix)
-    if not formatted:
-        return session_name
-    return f"{base} @ {formatted}"
-
-
 def ensure_parent(path: Path) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
@@ -96,15 +75,6 @@ def mb_from_bytes(value: int | float | None) -> float | None:
     if value is None:
         return None
     return round(float(value) / (1024 * 1024), 3)
-
-
-def celsius_from_ios_temperature(value: int | float | None) -> float | None:
-    if value is None:
-        return None
-    raw = float(value)
-    if raw > 200:
-        return round(raw / 100.0, 2)
-    return round(raw, 2)
 
 
 def try_parse_json_line(line: str) -> Any | None:

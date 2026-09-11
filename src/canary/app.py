@@ -16,12 +16,17 @@ from .adapters.base import AdapterError
 from .runtime import Runtime, build_runtime
 from .schemas import (
     AppInfo,
+    DiscoveryResult,
+    AppListResponse,
+    AppMetadataResponse,
+    CapabilityResponse,
+    CapturePlan,
     CompareSessionResponse,
     DashboardState,
     DeleteSessionResponse,
     DeviceInfo,
     HealthResponse,
-    SessionCreateRequest,
+    CaptureRequest,
     SessionDetailResponse,
     SessionHeartbeatResponse,
     SessionIdResponse,
@@ -45,7 +50,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.runtime = runtime
-        yield
+        try:
+            yield
+        finally:
+            await runtime.sessions.shutdown()
 
     app = FastAPI(title=app_settings.app_name, lifespan=lifespan)
     if static_dir.exists():
@@ -80,6 +88,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse(status_code=401, content={"detail": "unauthorized: invalid or missing API token"})
         return await call_next(request)
 
+    @app.exception_handler(LookupError)
+    async def lookup_error(request: Request, exc: LookupError):
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(ValueError)
+    async def validation_error(request: Request, exc: ValueError):
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
     def rt(request: Request) -> Runtime:
         return request.app.state.runtime
 
@@ -96,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rt_instance = rt(request)
         tunneld_running = await rt_instance.sessions.tunneld_running()
         return DashboardState(
+            providers=(await rt_instance.sessions.discover()).providers,
             app_name=app_settings.app_name,
             adapter_mode=rt_instance.adapter.mode,
             tunneld_running=tunneld_running,
@@ -138,22 +155,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "tunneld_running": await runtime.sessions.tunneld_running(),
         }
 
-    @app.get("/api/devices", response_model=list[DeviceInfo])
-    async def list_devices(request: Request):
+    @app.get("/api/devices", response_model=DiscoveryResult)
+    async def list_devices(request: Request, refresh: bool = False):
         runtime = rt(request)
         try:
-            devices = await runtime.sessions.refresh_devices()
-        except (RuntimeError, AdapterError) as exc:
+            return await runtime.sessions.discover(force=refresh)
+        except (RuntimeError, AdapterError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return [device.model_dump() for device in devices]
 
-    @app.get("/api/devices/{udid}/apps", response_model=list[AppInfo])
-    async def list_apps(request: Request, udid: str):
+    @app.get("/api/devices/{device_id}/apps", response_model=AppListResponse)
+    async def list_apps(request: Request, device_id: str):
         runtime = rt(request)
         try:
-            return await runtime.sessions.list_apps(udid)
-        except (RuntimeError, AdapterError) as exc:
+            return await runtime.sessions.list_apps(device_id)
+        except (RuntimeError, AdapterError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/devices/{device_id}/apps/{app_id}/metadata", response_model=AppMetadataResponse)
+    async def app_metadata(request: Request, device_id: str, app_id: str, user_id: int | None = None):
+        return await rt(request).sessions.app_metadata(device_id, app_id, user_id)
+
+    @app.get("/api/devices/{device_id}/capabilities", response_model=CapabilityResponse)
+    async def capabilities(request: Request, device_id: str, app_id: str, user_id: int | None = None, process_pid: int | None = None):
+        return await rt(request).sessions.capabilities(device_id, app_id, user_id, process_pid)
+
+    @app.post("/api/sessions/preflight", response_model=CapturePlan)
+    async def preflight(request: Request, payload: CaptureRequest):
+        return await rt(request).sessions.preflight(payload)
 
     @app.post("/api/tunnels/start", response_model=TunnelStartResponse)
     async def start_tunneld(request: Request):
@@ -161,7 +189,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             started = await runtime.sessions.start_tunneld()
             return {"started": started}
-        except (RuntimeError, AdapterError) as exc:
+        except (RuntimeError, AdapterError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/sessions", response_model=list[SessionSummary])
@@ -175,11 +203,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return runtime.sessions.list_sessions(limit=None)
 
     @app.post("/api/sessions", response_model=SessionSummary)
-    async def start_session(request: Request, payload: SessionCreateRequest):
+    async def start_session(request: Request, payload: CaptureRequest):
         runtime = rt(request)
         try:
             return await runtime.sessions.start_session(payload)
-        except (RuntimeError, AdapterError) as exc:
+        except (RuntimeError, AdapterError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/sessions/{session_id}", response_model=SessionDetailResponse)

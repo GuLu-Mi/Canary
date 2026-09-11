@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import sqlite3
 import threading
@@ -9,8 +10,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .schemas import DeviceInfo, SessionCreateRequest
-from .utils import beijing_now_text, dumps_json, format_beijing_time, format_session_display_name, loads_json, utc_now_iso
+from .schemas import DeviceInfo, CaptureRequest, CapturePlan, MetricDefinition, CollectionEvent, CollectionSample
+from .utils import beijing_now_text, dumps_json, loads_json, utc_now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -40,15 +41,23 @@ class Database:
 
     def init_schema(self) -> None:
         with self._lock:
+            version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+            tables = self._conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()
+            if version != 2 and (tables or version != 0):
+                self._conn.close()
+                raise RuntimeError("数据库结构不匹配，请清空不需要的测试数据库后重新启动；原有数据未修改。")
             self._conn.executescript(
                 """
                 PRAGMA journal_mode=WAL;
 
                 CREATE TABLE IF NOT EXISTS devices (
-                    udid TEXT PRIMARY KEY,
+                    device_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    api_level INTEGER,
                     name TEXT NOT NULL,
-                    product_type TEXT,
-                    product_version TEXT,
+                    model TEXT,
+                    os_version TEXT,
                     build_version TEXT,
                     connection_type TEXT,
                     device_class TEXT,
@@ -60,8 +69,14 @@ class Database:
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,
                     session_name TEXT NOT NULL,
-                    device_udid TEXT NOT NULL,
-                    bundle_id TEXT,
+                    device_id TEXT NOT NULL,
+                    device_name TEXT,
+                    platform TEXT NOT NULL,
+                    os_version TEXT,
+                    user_id INTEGER,
+                    target_json TEXT NOT NULL DEFAULT '{}',
+                    app_id TEXT,
+                    app_name TEXT,
                     pid INTEGER,
                     status TEXT NOT NULL,
                     metrics_json TEXT NOT NULL,
@@ -82,7 +97,18 @@ class Database:
                     scope TEXT NOT NULL,
                     value REAL,
                     unit TEXT,
-                    payload_json TEXT
+                    payload_json TEXT,
+                    elapsed_sec REAL NOT NULL DEFAULT 0,
+                    window_sec REAL NOT NULL DEFAULT 0,
+                    quality TEXT NOT NULL DEFAULT 'valid',
+                    source_epoch INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS session_metric_definitions (
+                    session_id TEXT NOT NULL,
+                    metric_id TEXT NOT NULL,
+                    definition_json TEXT NOT NULL,
+                    PRIMARY KEY (session_id, metric_id)
                 );
 
                 CREATE TABLE IF NOT EXISTS metric_stream_events (
@@ -124,6 +150,7 @@ class Database:
                 );
                 """
             )
+            self._conn.execute("PRAGMA user_version=2")
             self._conn.commit()
         # 索引：加速按 session_id 查询指标、日志、告警、产物
         with self._lock:
@@ -149,10 +176,7 @@ class Database:
     def _auto_flush(self) -> None:
         """在持有 _lock 的上下文中调用：根据阈值决定是否自动 commit。"""
         self._pending_count += 1
-        if (
-            self._pending_count >= self._FLUSH_COUNT_THRESHOLD
-            or (time.monotonic() - self._last_flush_at) >= self._FLUSH_TIME_THRESHOLD
-        ):
+        if self._pending_count >= self._FLUSH_COUNT_THRESHOLD or (time.monotonic() - self._last_flush_at) >= self._FLUSH_TIME_THRESHOLD:
             self._conn.commit()
             self._pending_count = 0
             self._last_flush_at = time.monotonic()
@@ -185,85 +209,73 @@ class Database:
         """
 
     def upsert_devices(self, devices: list[DeviceInfo]) -> None:
+        columns = (
+            "device_id",
+            "platform",
+            "state",
+            "api_level",
+            "name",
+            "model",
+            "os_version",
+            "build_version",
+            "connection_type",
+            "device_class",
+            "cpu_core_count",
+            "last_seen_at",
+            "raw_json",
+        )
         with self._lock:
             for device in devices:
-                last_seen_at = device.last_seen_at.isoformat() if device.last_seen_at else utc_now_iso()
-                raw_json = dumps_json(device.raw)
+                values = device.model_dump(mode="json")
+                values["last_seen_at"] = values["last_seen_at"] or utc_now_iso()
+                values["raw_json"] = dumps_json(device.raw)
+                updates = [f"{c}=excluded.{c}" for c in columns if c not in {"device_id", "cpu_core_count"}]
+                updates.append("cpu_core_count=COALESCE(excluded.cpu_core_count,devices.cpu_core_count)")
                 self._conn.execute(
-                    """
-                    INSERT INTO devices (
-                        udid, name, product_type, product_version, build_version,
-                        connection_type, device_class, cpu_core_count, last_seen_at, raw_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(udid) DO UPDATE SET
-                        name=excluded.name,
-                        product_type=excluded.product_type,
-                        product_version=excluded.product_version,
-                        build_version=excluded.build_version,
-                        connection_type=excluded.connection_type,
-                        device_class=excluded.device_class,
-                        cpu_core_count=COALESCE(excluded.cpu_core_count, devices.cpu_core_count),
-                        last_seen_at=excluded.last_seen_at,
-                        raw_json=excluded.raw_json
-                    """,
-                    (
-                        device.udid,
-                        device.name,
-                        device.product_type,
-                        device.product_version,
-                        device.build_version,
-                        device.connection_type,
-                        device.device_class,
-                        device.cpu_core_count,
-                        last_seen_at,
-                        raw_json,
-                    ),
+                    f"INSERT INTO devices ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)}) ON CONFLICT(device_id) DO UPDATE SET {','.join(updates)}",
+                    tuple(values.get(c) for c in columns),
                 )
-                # 回填：当内存对象缺少 cpu_core_count 时，从数据库读取 COALESCE 后的实际值
                 if device.cpu_core_count is None:
-                    row = self._conn.execute(
-                        "SELECT cpu_core_count FROM devices WHERE udid=?",
-                        (device.udid,),
-                    ).fetchone()
-                    if row and row["cpu_core_count"] is not None:
-                        device.cpu_core_count = row["cpu_core_count"]
+                    device.cpu_core_count = self._conn.execute(
+                        "SELECT cpu_core_count FROM devices WHERE device_id=?", (device.device_id,)
+                    ).fetchone()[0]
             self._conn.commit()
 
     def list_known_devices(self) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT udid, name, product_type, product_version, build_version, connection_type, device_class, cpu_core_count, last_seen_at
-                FROM devices
-                ORDER BY COALESCE(last_seen_at, '') DESC, name ASC
-                """
-            ).fetchall()
-        return [
-            {
-                "udid": row["udid"],
-                "name": row["name"],
-                "product_type": row["product_type"],
-                "product_version": row["product_version"],
-                "build_version": row["build_version"],
-                "connection_type": row["connection_type"],
-                "device_class": row["device_class"],
-                "cpu_core_count": row["cpu_core_count"],
-                "last_seen_at": format_beijing_time(row["last_seen_at"]),
-            }
-            for row in rows
-        ]
+            rows = self._conn.execute("SELECT * FROM devices ORDER BY COALESCE(last_seen_at,'') DESC,name ASC").fetchall()
+        return [dict(row) for row in rows]
 
-    def create_session(self, payload: SessionCreateRequest) -> dict[str, Any]:
+    def create_session(
+        self, payload: CaptureRequest, *, plan: CapturePlan, app_name: str | None = None, device_name: str | None = None
+    ) -> dict[str, Any]:
         session_id = uuid.uuid4().hex
-        session_label = payload.bundle_id or payload.device_udid
+        app_name = ((app_name or "").strip() or None) if payload.app_id else None
+        device_name = (device_name or "").strip() or None
+        session_label = app_name or payload.app_id or device_name or payload.device_id
+        custom_name = payload.session_name if (payload.session_name or "").strip() else None
         record = {
             "id": session_id,
-            "session_name": payload.session_name or f"{session_label} @ {beijing_now_text()}",
-            "device_udid": payload.device_udid,
-            "bundle_id": payload.bundle_id,
-            "pid": None,
+            "session_name": custom_name or f"{session_label} @ {beijing_now_text()}",
+            "device_id": payload.device_id,
+            "device_name": device_name,
+            "app_id": payload.app_id,
+            "app_name": app_name,
+            "platform": plan.device.platform,
+            "os_version": plan.device.os_version,
+            "user_id": plan.app.user_id,
+            "target": {
+                **plan.target.model_dump(),
+                "intervals_ms": plan.intervals_ms,
+                "warnings": plan.warnings,
+                "app_version": plan.app.version,
+                "app_name_source": plan.app.name_source,
+                "device_api_level": plan.device.api_level,
+                "build_version": plan.device.build_version,
+            },
+            "pid": plan.target.pid or None,
             "status": "queued",
-            "metrics": payload.metrics,
+            "metrics": payload.groups,
             "thresholds": payload.thresholds,
             "duration_sec": payload.duration_sec,
             "started_at": None,
@@ -272,33 +284,19 @@ class Database:
             "report_html_path": None,
             "sample_count_cached": 0,
         }
+        stored = {key: value for key, value in record.items() if key not in {"metrics", "thresholds", "target"}}
+        stored.update(
+            metrics_json=dumps_json(record["metrics"]),
+            thresholds_json=dumps_json(record["thresholds"]),
+            target_json=dumps_json(record["target"]),
+        )
+        columns = list(stored)
         with self._lock:
             self._conn.execute(
-                """
-                INSERT INTO sessions (
-                    id, session_name, device_udid, bundle_id, pid, status,
-                    metrics_json, thresholds_json, duration_sec, started_at, ended_at, error_message,
-                    report_html_path, sample_count_cached
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    record["id"],
-                    record["session_name"],
-                    record["device_udid"],
-                    record["bundle_id"],
-                    record["pid"],
-                    record["status"],
-                    dumps_json(record["metrics"]),
-                    dumps_json(record["thresholds"]),
-                    record["duration_sec"],
-                    record["started_at"],
-                    record["ended_at"],
-                    record["error_message"],
-                    record["report_html_path"],
-                    record["sample_count_cached"],
-                ),
+                f"INSERT INTO sessions ({','.join(columns)}) VALUES ({','.join('?' for _ in columns)})", tuple(stored.values())
             )
             self._conn.commit()
+        self.save_metric_definitions(session_id, plan.definitions)
         return record
 
     # 状态只允许向前转换，防止竞态导致状态回退
@@ -321,9 +319,7 @@ class Database:
         error_message: str | None = None,
     ) -> None:
         with self._lock:
-            row = self._conn.execute(
-                "SELECT status FROM sessions WHERE id=?", (session_id,)
-            ).fetchone()
+            row = self._conn.execute("SELECT status FROM sessions WHERE id=?", (session_id,)).fetchone()
             if row:
                 current = row[0] if isinstance(row, tuple) else row["status"]
                 current_order = self._STATUS_ORDER.get(current, -1)
@@ -361,24 +357,62 @@ class Database:
             )
             self._conn.commit()
 
-    def add_metric(
-        self,
-        session_id: str,
-        metric_name: str,
-        scope: str,
-        value: float | None,
-        unit: str | None,
-        payload: dict[str, Any] | None = None,
-    ) -> None:
+    def save_metric_definitions(self, session_id: str, definitions: list[MetricDefinition]) -> None:
         with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO metric_samples (session_id, ts, metric_name, scope, value, unit, payload_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (session_id, utc_now_iso(), metric_name, scope, value, unit, dumps_json(payload or {})),
+            self._conn.executemany(
+                "INSERT INTO session_metric_definitions (session_id,metric_id,definition_json) VALUES (?,?,?)",
+                [(session_id, d.metric_id, d.model_dump_json()) for d in definitions],
             )
-            self._auto_flush()
+            self._conn.commit()
+
+    def get_metric_definitions(self, session_id: str) -> list[MetricDefinition]:
+        with self._lock:
+            rows = self._conn.execute("SELECT definition_json FROM session_metric_definitions WHERE session_id=?", (session_id,)).fetchall()
+        return sorted((MetricDefinition.model_validate_json(row[0]) for row in rows), key=lambda d: d.order)
+
+    def add_collection_event(self, session_id: str, event: CollectionEvent) -> None:
+        if isinstance(event, CollectionSample):
+            definition = next((d for d in self.get_metric_definitions(session_id) if d.metric_id == event.metric_id), None)
+            if definition is None:
+                raise ValueError(f"Unknown metric for session: {event.metric_id}")
+            with self._lock:
+                revision = event.metadata.get("window_revision", 0)
+                if revision > 0:
+                    rows = self._conn.execute(
+                        "SELECT id, payload_json FROM metric_samples WHERE session_id=? AND metric_name=? AND ts=? AND source_epoch=? LIMIT 2",
+                        (session_id, event.metric_id, event.ts, event.source_epoch),
+                    ).fetchall()
+                    if len(rows) != 1:
+                        raise ValueError(f"Sample window revision requires one existing window: {event.metric_id} at {event.ts}")
+                    if revision <= loads_json(rows[0]["payload_json"], {}).get("window_revision", 0):
+                        return
+                    self._conn.execute(
+                        "UPDATE metric_samples SET value=?, window_sec=?, quality=?, payload_json=? WHERE id=?",
+                        (event.value, event.window_sec, event.quality, dumps_json(event.metadata), rows[0]["id"]),
+                    )
+                    self._auto_flush()
+                    return
+                self._conn.execute(
+                    "INSERT INTO metric_samples (session_id,ts,metric_name,scope,value,unit,payload_json,elapsed_sec,window_sec,quality,source_epoch) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        session_id,
+                        event.ts,
+                        event.metric_id,
+                        definition.scope,
+                        event.value,
+                        definition.unit,
+                        dumps_json(event.metadata),
+                        event.elapsed_sec,
+                        event.window_sec,
+                        event.quality,
+                        event.source_epoch,
+                    ),
+                )
+                self._auto_flush()
+        else:
+            payload = {**event.metadata, "message": event.reason, "elapsed_sec": event.elapsed_sec, "source_epoch": event.source_epoch}
+            for metric_id in event.metric_ids:
+                self.add_metric_stream_event(session_id, metric_id, event.state, payload, ts=event.ts)
 
     def add_log(
         self,
@@ -447,23 +481,25 @@ class Database:
             self._conn.commit()
             return int(cur.lastrowid)
 
-    def _session_row_to_dict(self, row: sqlite3.Row, *, raw_timestamps: bool = False) -> dict[str, Any]:
-        raw_name = row["session_name"]
-        bundle_id = row["bundle_id"]
-        device_udid = row["device_udid"]
-        fmt = (lambda v: v) if raw_timestamps else format_beijing_time
+    def _session_row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         return {
             "id": row["id"],
-            "session_name": format_session_display_name(raw_name, bundle_id, device_udid) or raw_name,
-            "device_udid": device_udid,
-            "bundle_id": bundle_id,
+            "session_name": row["session_name"],
+            "device_id": row["device_id"],
+            "device_name": row["device_name"],
+            "platform": row["platform"],
+            "os_version": row["os_version"],
+            "user_id": row["user_id"],
+            "target": loads_json(row["target_json"], {}),
+            "app_id": row["app_id"],
+            "app_name": row["app_name"],
             "pid": row["pid"],
             "status": row["status"],
             "metrics": loads_json(row["metrics_json"], []),
             "thresholds": loads_json(row["thresholds_json"], {}),
             "duration_sec": row["duration_sec"],
-            "started_at": fmt(row["started_at"]),
-            "ended_at": fmt(row["ended_at"]),
+            "started_at": row["started_at"],
+            "ended_at": row["ended_at"],
             "error_message": row["error_message"],
             "report_html_path": row["report_html_path"],
             "sample_count": int(row["sample_count"] if "sample_count" in row.keys() and row["sample_count"] is not None else 0),
@@ -481,24 +517,9 @@ class Database:
             ).fetchone()
         return self._session_row_to_dict(row) if row else None
 
-    def get_session_raw(self, session_id: str) -> dict[str, Any] | None:
-        """Return session dict with original UTC timestamps (no Beijing formatting)."""
-        with self._lock:
-            row = self._conn.execute(
-                f"""
-                {self._session_query()}
-                WHERE s.id=?
-                LIMIT 1
-                """,
-                (session_id,),
-            ).fetchone()
-        return self._session_row_to_dict(row, raw_timestamps=True) if row else None
-
-    def get_session_summary(self, session_id: str) -> dict[str, Any] | None:
-        return self.get_session(session_id)
-
     def delete_session(self, session_id: str) -> bool:
         with self._lock:
+            self._conn.execute("DELETE FROM session_metric_definitions WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM metric_samples WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM metric_stream_events WHERE session_id=?", (session_id,))
             self._conn.execute("DELETE FROM log_events WHERE session_id=?", (session_id,))
@@ -528,7 +549,7 @@ class Database:
     def list_metrics(self, session_id: str, limit: int | None = None, offset: int | None = None) -> list[dict[str, Any]]:
         self.flush()
         query = """
-            SELECT session_id, ts, metric_name, scope, value, unit, payload_json
+            SELECT session_id, ts, metric_name, scope, value, unit, payload_json, elapsed_sec, window_sec, quality, source_epoch
             FROM metric_samples
             WHERE session_id=?
             ORDER BY id ASC
@@ -550,6 +571,10 @@ class Database:
                 "session_id": row["session_id"],
                 "ts": row["ts"],
                 "metric_name": row["metric_name"],
+                "elapsed_sec": row["elapsed_sec"],
+                "window_sec": row["window_sec"],
+                "quality": row["quality"],
+                "source_epoch": row["source_epoch"],
                 "scope": row["scope"],
                 "value": row["value"],
                 "unit": row["unit"],
@@ -669,35 +694,54 @@ class Database:
             for row in rows
         ]
 
-    def metric_summary(self, session_id: str) -> dict[str, dict[str, float | int | None]]:
-        self.flush()
-        with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT metric_name, COUNT(*) AS count, MIN(value) AS min_value, MAX(value) AS max_value, AVG(value) AS avg_value
-                FROM metric_samples
-                WHERE session_id=? AND value IS NOT NULL
-                GROUP BY metric_name
-                ORDER BY metric_name ASC
-                """,
-                (session_id,),
-            ).fetchall()
-            return {
-                row["metric_name"]: {
-                    "count": int(row["count"]),
-                    "min": row["min_value"],
-                    "max": row["max_value"],
-                    "avg": row["avg_value"],
-                }
-                for row in rows
+    def metric_summary(self, session_id: str) -> dict[str, dict[str, Any]]:
+        definitions = {d.metric_id: d for d in self.get_metric_definitions(session_id)}
+        series = self.metric_series(session_id)
+        events = self.list_metric_stream_events(session_id)
+        result = {}
+        for name, points in series.items():
+            points = [p for p in points if p["value"] is not None and math.isfinite(p["value"])]
+            if not points:
+                continue
+            values = [p["value"] for p in points]
+            definition = definitions[name]
+            duration = 0.0
+            weighted = 0.0
+            if definition.aggregation == "rate":
+                duration = sum(p["window_sec"] for p in points)
+                weighted = sum(p["value"] * p["window_sec"] for p in points)
+            elif definition.aggregation == "gauge":
+                gaps = [
+                    e["payload"].get("elapsed_sec", 0)
+                    for e in events
+                    if e["stream_name"] == name and e["event_type"] in {"gap", "waiting_target", "unsupported"}
+                ]
+                for left, right in zip(points, points[1:]):
+                    start, end = left["elapsed_sec"], right["elapsed_sec"]
+                    if left["source_epoch"] != right["source_epoch"] or any(start <= g <= end for g in gaps):
+                        continue
+                    span = max(0.0, end - start)
+                    duration += span
+                    weighted += (left["value"] + right["value"]) / 2 * span
+            avg = weighted / duration if duration else sum(values) / len(values)
+            if definition.aggregation == "cumulative":
+                avg = values[-1]
+            result[name] = {
+                "count": len(values),
+                "min": min(values),
+                "max": max(values),
+                "avg": avg,
+                "valid_duration_sec": duration,
+                "partial_count": sum(p["quality"] == "partial" for p in points),
             }
+        return result
 
     def metric_series(self, session_id: str, limit_per_metric: int | None = None, *, slim: bool = False) -> dict[str, list[dict[str, Any]]]:
         self.flush()
         if slim:
-            columns = "ts, metric_name, value"
+            columns = "ts, metric_name, value, elapsed_sec, window_sec, quality, source_epoch"
         else:
-            columns = "session_id, ts, metric_name, scope, value, unit, payload_json"
+            columns = "session_id, ts, metric_name, scope, value, unit, payload_json, elapsed_sec, window_sec, quality, source_epoch"
         with self._lock:
             if limit_per_metric is None:
                 rows = self._conn.execute(
@@ -735,6 +779,10 @@ class Database:
                     {
                         "ts": row["ts"],
                         "value": row["value"],
+                        "elapsed_sec": row["elapsed_sec"],
+                        "window_sec": row["window_sec"],
+                        "quality": row["quality"],
+                        "source_epoch": row["source_epoch"],
                     }
                 )
         else:
@@ -746,6 +794,10 @@ class Database:
                         "metric_name": row["metric_name"],
                         "scope": row["scope"],
                         "value": row["value"],
+                        "elapsed_sec": row["elapsed_sec"],
+                        "window_sec": row["window_sec"],
+                        "quality": row["quality"],
+                        "source_epoch": row["source_epoch"],
                         "unit": row["unit"],
                         "payload": loads_json(row["payload_json"], {}),
                     }

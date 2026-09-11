@@ -27,7 +27,7 @@ describe("performance track data", () => {
   it("ends axes at the actual end without rounding or extending to a late sample", () => {
     const detail = structuredClone(sessionDetailFixture);
     detail.session.ended_at = "2026-05-19 12:03:10";
-    detail.metrics.cpu_usage.push({ ts: "2026-05-19 12:04:00", value: 22 });
+    detail.metrics.cpu_usage.push({ ts: "2026-05-19 12:04:00", elapsed_sec: 240, window_sec: 1, value: 22 });
     expect(sessionDurationSeconds(detail)).toBe(190);
     for (const spec of buildChartSpecs(detail)) {
       expect(buildMetricChartOption(detail, spec).xAxis).toMatchObject({
@@ -48,7 +48,7 @@ describe("performance track data", () => {
   it("preserves explicit nulls and interruption gaps instead of treating them as zero", () => {
     const detail = structuredClone(sessionDetailFixture);
     detail.metrics.cpu_usage.splice(1, 0, {
-      ts: "2026-05-19 12:00:30",
+      ts: "2026-05-19 12:00:30", elapsed_sec: 30, window_sec: 1,
       value: null,
     } as never);
     expect(

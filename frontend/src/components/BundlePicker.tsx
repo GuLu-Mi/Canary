@@ -5,15 +5,14 @@ function normalizeSearchTerm(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function bundleTitle(app: AppInfo): string {
-  if (!app.bundle_id) return app.name || "仅采集设备级指标";
-  if (!app.name || app.name === app.bundle_id) return app.bundle_id;
-  return `${app.name} (${app.bundle_id})`;
-}
-
-function bundleTriggerLabel(app?: AppInfo | null): string {
-  if (!app?.bundle_id) return "仅采集设备级指标";
-  return app.name && app.name !== app.bundle_id ? app.name : app.bundle_id;
+function bundleOption(app: AppInfo, namesLoading: boolean): SearchSelectOption {
+  const hasName = Boolean(app.name && app.name !== app.app_id);
+  return {
+    value: app.app_id,
+    title: hasName ? app.name : namesLoading ? "正在读取应用名" : app.app_id,
+    meta: hasName || namesLoading ? app.app_id : undefined,
+    triggerLabel: hasName ? app.name : app.app_id,
+  };
 }
 
 export function BundlePicker({
@@ -22,6 +21,7 @@ export function BundlePicker({
   deviceSelected,
   locked,
   loading,
+  namesLoading = false,
   error,
   search,
   onSearchChange,
@@ -32,6 +32,7 @@ export function BundlePicker({
   deviceSelected: boolean;
   locked: boolean;
   loading: boolean;
+  namesLoading?: boolean;
   error: boolean;
   search: string;
   onSearchChange: (value: string) => void;
@@ -39,28 +40,10 @@ export function BundlePicker({
 }) {
   const keyword = normalizeSearchTerm(search);
   const matchedApps = keyword
-    ? apps.filter((app) => normalizeSearchTerm(`${app.name || ""} ${app.bundle_id || ""}`).includes(keyword))
+    ? apps.filter((app) => normalizeSearchTerm(`${app.name || ""} ${app.app_id || ""}`).includes(keyword))
     : apps;
-  const selectedApp = apps.find((app) => app.bundle_id === value) ?? null;
-  const options: SearchSelectOption[] = [];
-
-  if (!keyword) {
-    options.push({
-      value: "",
-      title: "仅采集设备级指标",
-      meta: "不绑定单个应用进程",
-      triggerLabel: "仅采集设备级指标",
-    });
-  }
-
-  options.push(
-    ...matchedApps.map((app) => ({
-      value: app.bundle_id,
-      title: app.name || "未命名应用",
-      meta: app.bundle_id,
-      triggerLabel: bundleTriggerLabel(app),
-    })),
-  );
+  const selectedApp = apps.find((app) => app.app_id === value) ?? null;
+  const options = matchedApps.map(app => bundleOption(app, namesLoading));
 
   let statusText: string | undefined;
   if (!deviceSelected) {
@@ -68,7 +51,7 @@ export function BundlePicker({
   } else if (loading) {
     statusText = "应用列表加载中...";
   } else if (error) {
-    statusText = "应用列表加载失败，请稍后重试或仅采集设备级指标";
+    statusText = "应用列表加载失败，请稍后重试";
   } else if (!matchedApps.length && apps.length) {
     statusText = "没有找到匹配的应用";
   } else if (!matchedApps.length) {
@@ -79,16 +62,16 @@ export function BundlePicker({
     <SearchSelect
       id="bundle"
       value={value}
-      placeholder={deviceSelected ? "仅采集设备级指标" : "先选择设备"}
+      placeholder={deviceSelected ? "请选择应用" : "先选择设备"}
       disabled={!deviceSelected}
       locked={locked}
       options={
         selectedApp && keyword && !options.some((option) => option.value === value)
-          ? [{ value, title: bundleTitle(selectedApp), meta: selectedApp.bundle_id, triggerLabel: bundleTriggerLabel(selectedApp) }, ...options]
+          ? [bundleOption(selectedApp, namesLoading), ...options]
           : options
       }
       searchValue={search}
-      searchPlaceholder="输入应用名或 Bundle ID 搜索"
+      searchPlaceholder="输入应用名或包名搜索"
       statusText={statusText}
       onSearchChange={onSearchChange}
       onChange={(nextValue) => {

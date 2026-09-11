@@ -1,514 +1,151 @@
 # Canary
 
-[English](#english) | [中文](#中文)
-
----
-
-<a id="中文"></a>
+[中文](#中文) · [English](#english)
 
 ## 中文
 
-基于 [pymobiledevice3](https://github.com/doronz88/pymobiledevice3) 的 **本地 iOS 实时性能采集工具，支持 iOS 17+**。
+Canary 是运行在电脑本机的 iOS / Android 性能采集工具。手机通过 USB 连接电脑，在浏览器中创建任务、查看实时曲线、管理会话档案和对比报告。运行时只需一个 Python 本地服务。
 
-### 功能特性
+### 支持范围
 
-- **实时采集** — CPU、内存、网络、FPS、应用耗电与设备支持时的电池温度；设备不提供温度时明确显示原因
-- **Studio 工作台** — 创建任务、连续性能轨道、会话档案和 A/B 对比分页展示，WebSocket 实时推送
-- **外观切换** — 柔白、暖米（默认）、鼠尾草、雾蓝、石墨及跟随系统；图表同步换色并记住选择
-- **设备与应用发现** — USB 连接自动识别设备，一键选择目标 App
-- **iOS 17+ Tunnel 支持** — 创建页持续展示隧道启动命令，支持复制与重新检查连接；DVT 能力优先走 trusted tunnel
-- **会话管理** — 创建/停止/删除，心跳检测，客户端断连自动停止
-- **阈值告警** — 自定义 CPU、内存、电池温度阈值，超标实时告警
-- **报告导出** — 在档案详情的「导出」菜单下载自包含 HTML，或打印 / 保存 PDF；包含图表、采样缺口、日志与告警，可离线查看
-- **会话对比** — 多次采集结果横向对比
-- **Mock 模式** — 无需真实设备即可体验完整 UI 和流程
-- **PID 动态监测** — App 退出或重启时自动处理，无需手动干预
-- **采集流自动重试** — 子流中断后自动重试（最多 3 次），并记录采样缺口
+| 项目 | iOS | Android |
+|---|---|---|
+| 连接方式 | USB + pymobiledevice3；iOS 17+ 通常需要 trusted tunnel | USB + Android SDK Platform Tools（ADB） |
+| CPU | 主进程，按设备核心数归一化到 0–100% | 主进程或指定进程，占整机 CPU 时间的百分比 |
+| 内存 | 内存占用（Footprint）、常驻内存（RSS），MB | 内存占用（PSS）、常驻内存（RSS），MiB |
+| 帧率 | 设备屏幕，来自 Instruments Graphics | 设备屏幕，来自 SurfaceFlinger FrameTimeline（Android 12+） |
+| 网络 | 目标进程流量，KB/s | 当前 Android user 下的应用 UID，KiB/s；含接收、发送、合计 |
+| 耗电 | 应用累计耗电影响分 | 暂不支持 |
 
-### 技术栈
+两端统一显示“屏幕帧率 · 设备屏幕”。Android 统计整个屏幕实际呈现的帧，切换到画中画、小窗或桌面不需要更换采集目标。CPU、内存和网络仍采集所选应用；内存旁保留 Footprint / PSS / RSS，说明实际统计口径。
 
-- **后端**: Python 3.11+ / FastAPI / uvicorn / WebSocket / Pydantic v2
-- **前端**: React 19 / TypeScript 5 / Vite 5 / React Router 7 / TanStack Query 5 / openapi-fetch / ECharts
-- **类型契约**: 后端 OpenAPI → 通过 `openapi-typescript` 自动生成 `frontend/src/api/schema.ts`，前后端共享类型
-- **数据库**: SQLite（WAL 模式）
-- **设备交互**: pymobiledevice3 CLI
-- **测试**: pytest（后端单元/集成）/ Vitest（前端单元）/ Playwright（前端 E2E）
+Footprint 与 PSS 都用于观察内存占用，但计算方式不同；RSS 表示常驻内存。相同名称不表示两平台数值可直接相减，比较功能仍按平台、来源和范围判断是否可比。
 
-### 架构
+Android 首批适配以 macOS + Android 10 / API 29 及以上的 USB 设备为目标；屏幕帧率需要 Android 12 / API 31 及以上且系统提供 FrameTimeline，Android 10–11 仍可采集其他指标。实际数据以实时读取情况为准。三星 S25 Ultra / Android 16 / DramaBox 是当前真机验证对象。其他厂商、系统构建和应用渲染方式仍需要各自验证。无需 root、辅助 APK 或修改被测应用。
 
-```
-┌─────────────────────────────────────────────────┐
-│                  Web 浏览器                       │
-│            (WebSocket 实时数据流)                  │
-└──────────────────────┬──────────────────────────┘
-                       │
-┌──────────────────────▼──────────────────────────┐
-│              FastAPI 本地服务                       │
-│  ┌──────────┐ ┌───────────┐ ┌────────────────┐  │
-│  │ 会话管理  │ │ 事件总线   │ │  报告生成器     │  │
-│  └─────┬────┘ └───────────┘ └────────────────┘  │
-│        │                                         │
-│  ┌─────▼──────────────────────────────────────┐  │
-│  │           适配器层 (Adapter)                 │  │
-│  │  ┌─────────────────┐ ┌──────────────────┐  │  │
-│  │  │ Pymobiledevice3 │ │  Mock Adapter    │  │  │
-│  │  │   CLI Adapter   │ │  (模拟数据)       │  │  │
-│  │  └────────┬────────┘ └──────────────────┘  │  │
-│  └───────────┼────────────────────────────────┘  │
-└──────────────┼───────────────────────────────────┘
-               │
-┌──────────────▼───────────────────────────────────┐
-│          pymobiledevice3 CLI                      │
-│     (USB 连接 → iOS 设备)                         │
-└──────────────────────────────────────────────────┘
-```
+### 快速启动
 
-### 快速开始
-
-**环境要求**: Python 3.11+；如果要开发或重新构建前端，还需要 Node.js 18+
+安装 uv 后，在项目目录执行下面的命令。项目需要 Python 3.11+；Node.js 只在开发或重新构建前端时使用。
 
 ```bash
-# 1. 克隆项目
-git clone https://github.com/GuLu-Mi/Canary.git
-cd canary
-
-# 2. 安装依赖
-pip install -e ".[device]"
-
-# 如不需连接真实的 iOS 设备 (Mock 模式)，只需要执行：
-pip install -e .
-
-# 3. 初始化配置（交互式向导，按提示操作即可）
-canary-init
-
-# 4. 启动
-canary
-
-# 或使用 Mock 模式体验（无需真实设备）
-CANARY_MOCK=1 canary
+uv run --extra device canary
 ```
 
-打开浏览器访问 `http://127.0.0.1:8000`。
+打开 [本地工作台](http://127.0.0.1:8000)。仅连接 Android 时可以安装 `python -m pip install -e .`；另行安装 Android SDK Platform Tools，确保 `adb devices -l` 能看到设备。
 
-仓库通常已经带有一份可运行的前端构建产物。如果你清理过 `src/canary/web/`、刚改过前端，或启动后看到 `Frontend assets are missing`，运行：
+默认连接真实设备，数据库统一保存在项目的 `data/platform.sqlite3`，报告保存在 `artifacts/reports/`。日常启动不需要设置 `CANARY_MOCK` 或 `CANARY_DATA_DIR`。
+
+演示模式同时提供模拟 iPhone 和 Android，无需连接手机，也不会调用 ADB：
 
 ```bash
-npm --prefix frontend install
-npm --prefix frontend run build
+CANARY_MOCK=1 CANARY_DATA_DIR="$PWD/data-demo" canary
 ```
 
-Mock 模式会显示一台 `Mock iPhone 16 Pro`，应用列表包含 `com.demo.shopping`、`com.demo.video`、`com.demo.superapp`。
+完整操作步骤见 [GETTING_STARTED.md](GETTING_STARTED.md)。
 
-> **注意**：如果设备系统为 iOS 17+，DVT 指标通常需要先开启 trusted tunnel，详见 [iOS 17+ Tunnel 说明](#ios-17-tunnel-说明)。
+### Android 使用流程
 
-### Studio 使用流程
+1. 安装 Android SDK Platform Tools，打开手机的开发者选项和 USB 调试。
+2. USB 连接电脑，在手机上允许这台电脑调试；打开被测应用。
+3. 点击「刷新设备」，选择 Android 设备和应用。页面显示未授权、离线、缺少依赖等连接状态；选择应用后可直接勾选指标。
+4. 按需选择 CPU → 内存 → 屏幕帧率 → 网络，然后开始采集。读不到数据的原因显示在实时图表中。
+5. 开始采集，在实时页面停止。档案中保留当次应用名、设备名、指标定义及初始采集目标，可导出离线 HTML 或打印。
 
-“采集”页只展示创建任务表单，开始按钮位于表单下方。开始后进入性能轨道，底部控制条可停止采集；切换外观不会中断任务。CPU、物理内存、FPS 和网络共用时间轴、光标与缩放范围，扩展指标可展开，也可聚焦单个指标。
+应用列表统一显示应用名和包名，优先列出可从桌面打开的应用。首次连接时在后台逐项读取并缓存应用名，选择和勾选指标无需等待。可选的 `aapt2` 来自 Android SDK Build Tools；优先只读取 APK 名称资源，读取失败或工具缺失时保留包名。开始采集前会暂停名称读取。
 
-历史记录从“档案”打开，支持查看详情、独立 HTML 报告和删除。“对比”选择 A/B 两次已结束会话，显示均值和峰值差异（B − A），CPU 差值使用百分点。
+### 帧率与数据口径
 
-### 指标、报告与告警口径
+- **屏幕帧率**：Android 通过 Perfetto 持续读取 SurfaceFlinger FrameTimeline，按设备时间统计每秒实际呈现的 DisplayFrame。采集自动随任务启动和停止，无需额外命令、APK、root 或 HWUI 设置。
+- 全屏、画中画、分屏、桌面都属于同一设备屏幕；帧率不再依赖应用 PID、窗口焦点或图层名称。它表示屏幕整体呈现，不是被测视频的解码帧率，也不直接使用设备的 60 / 120 Hz 刷新率配置。
+- 帧率以 1 秒窗口聚合，通常约 2 秒后显示；系统延迟提交的帧会修正对应秒的数据。数据源有效但没有新呈现帧时可为 0；来源缺失、超时或数据不完整时显示原因，不以 0 替代失败。
+- CPU / RSS 默认约 1 秒；PSS 约 5 秒；网络约 2 秒。命令延迟会影响实际采样间隔，数据保存实际时间和窗口长度。
+- Android 网络只使用可验证的应用 UID 当前计数。没有权限或来源不可用时不降级成整台手机流量。多个应用共用 UID、无法单独统计时，实时图表会说明原因。
+- 平均速率按有效窗口加权；内存按连续有效时间段计算；中断不算作有效覆盖。CPU 核心数不可读时，iOS 不发布未经归一化的 CPU 值。
+- 对比必须具有一致的平台、来源、范围、单位、归一化方式和语义版本，否则展示不能比较的原因，不计算误导性的差值。
 
-- **CPU**：`cpu_usage`，能拿到 CPU 核心数时会归一化到 0~100；否则保留 pymobiledevice3 原始值
-- **内存**：展示 `phys_footprint_mb` 和 `resident_size_mb`，内存阈值对应物理内存 `phys_footprint_mb`
-- **网络**：`app_network_kbps`，由 pcapd 按约 1 秒窗口聚合为 KB/s，空闲窗口补 0
-- **FPS**：`app_fps`
-- **耗电**：展示 `app_energy_impact` 与 `battery_temp_c`，不是电量百分比
-- **阈值告警**：输入为空表示关闭；CPU 阈值最大 100；同一指标告警 10 秒节流
-- **会话对比**：支持 `finished` 和 `error` 终态会话，对比平均值、峰值和“右侧 - 左侧”的差异
+### 工作台交互
 
-### 前端架构
+创建页只显示创建任务表单。实时采集和档案详情由同一套图表展示，普通滚轮翻页，Option / Alt + 滚轮只缩放当前图表。时间轴按实际结束时间显示。柔白、暖米、鼠尾草、雾蓝、石墨及跟随系统外观可随时切换。
 
-项目前端是独立的 React + Vite 工程，但**最终运行时只有一个 FastAPI 进程**：
+一次只运行一个采集任务。断流、应用退出和恢复均会记录状态及数据缺口。关闭页面后，心跳超时会自动停止采集。报告保存在本机，可离线查看。
 
-- **开发态**：`frontend/` 下的 Vite dev server（默认 `http://127.0.0.1:5173`）+ 独立运行的 FastAPI（默认 `http://127.0.0.1:8000`），Vite 把 `/api`、`/ws` 反向代理到后端；独立 HTML 报告由 `VITE_CANARY_REPORT_ORIGIN` 指回 8000
-- **生产态**：仓库带有一份已构建 SPA；`npm --prefix frontend run build` 会刷新 `src/canary/web/`（`index.html` + `assets/`）。FastAPI 启动后：
-  - `/assets/*` 由 `StaticFiles` 挂载到 `web/assets/`
-  - `/`、`/reports`、以及未匹配 API/WS 的路径返回 `web/index.html`（SPA fallback）
-  - `/reports/{session_id}` 仍由 Python 渲染**自包含 HTML 报告**，报告内嵌 `report_assets/echarts.min.js`、图表数据、采样缺口、日志和告警
-- **类型契约**：后端在 `scripts/export_openapi.py` 中导出 OpenAPI schema；前端 `npm run generate:api` 会生成 `src/api/schema.ts`，配合 `openapi-fetch` 形成端到端类型化的 API 客户端
-- **关键后端端点**：
-  - `GET /api/bootstrap` — 替代旧 Jinja 模板里的 `window.__APP_STATE__`，前端启动时一次拉取
-  - `GET /api/reports/sessions` — `/reports` 页所用，返回所有历史会话（不像 `/api/sessions` 默认截取最近 100 条）
+### 配置
 
-### 前端开发
+运行 `canary-init` 创建本地 `.env`，或参考 [.env.example](.env.example)。环境变量优先于 `.env`。
+
+| 变量 | 用途 |
+|---|---|
+| `CANARY_PORT` | 本地端口，默认 8000 |
+| `CANARY_DATA_DIR` | SQLite 数据目录，默认 `data/` |
+| `CANARY_ARTIFACTS_DIR` | 报告目录的上级目录，默认 `artifacts/` |
+| `CANARY_MOCK=1` | 两个平台的模拟模式 |
+| `CANARY_ADB_PATH` | 可选 ADB 可执行文件完整路径 |
+| `CANARY_AAPT2_PATH` | 可选 aapt2 可执行文件完整路径，用于读取应用名 |
+| `CANARY_PYTHON` | 运行 pymobiledevice3 的 Python 路径 |
+| `CANARY_SYSMON_INTERVAL_MS` | iOS sysmon 采样间隔，默认 1000 |
+
+ADB / aapt2 会从显式配置、PATH、Android SDK 环境变量以及 macOS 默认 SDK 目录发现。Android 不需要 iOS tunneld。iOS 17+ 使用虚拟环境中的解释器启动隧道并保持终端运行：
 
 ```bash
-# 终端 1：以 Mock 模式启动后端
-PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app
-
-# 终端 2：启动前端 dev server
-npm --prefix frontend install
-npm --prefix frontend run dev
+sudo "$PWD/.venv/bin/python" -m pymobiledevice3 remote tunneld
 ```
 
-打开 `http://127.0.0.1:5173`。
+创建页会持续展示该命令，支持复制和重新检查。
 
-`frontend/.env.development` 默认设置：
+### 开发与验证
 
-```bash
-VITE_CANARY_REPORT_ORIGIN=http://127.0.0.1:8000
-```
-
-如果后端端口不是 8000，需要同时更新 `frontend/vite.config.ts` 的 proxy target 和这个报告 origin。
-
-> 修改了 `src/canary/schemas.py` 或 API 路由的响应模型后，请重新生成 TS 类型：
-> ```bash
-> npm --prefix frontend run generate:api
-> ```
-
-### 打包前端进 Python 包
-
-构建产物落到 `src/canary/web/`，`pyproject.toml` 已将 `templates/*.html`、`report_assets/*.js`、`web/index.html` 和 `web/assets/*` 声明为 package data，因此 `pip install` 后即可单进程运行：
-
-```bash
-npm --prefix frontend run build
-PYTHONPATH=src CANARY_MOCK=1 python3 -m canary.app
-```
-
-### 配置管理
-
-配置保存在项目根目录 `.env`，运行 `canary-init` 可生成本地配置：
+后端为 FastAPI / SQLite，前端为 React / TypeScript / ECharts。设备 Provider 负责发现和能力预检，Collector 产生标准采样及状态事件，SessionRunner 统一管理生命周期、持久化和报告。
 
 ```text
-=== Canary - Local Configuration / 本地配置 ===
-    Local address / 本机地址: 127.0.0.1
-  Port / 端口 [8000]:
+浏览器 → 本地 FastAPI → 会话管理 / 数据库 / 报告
+                         ├─ iOS Provider → Instruments / pymobiledevice3
+                         └─ Android Provider → ADB / proc / SurfaceFlinger / UID
 ```
-
-按回车使用默认端口，然后运行 `canary`。如果 `.env` 已存在，向导会先询问是否覆盖。
-
-也可以复制配置样例后编辑：
 
 ```bash
-cp .env.example .env
+python -m pip install -e '.[device,test]'
+python -m pytest -q
+npm --prefix frontend install
+npm --prefix frontend test
+npm --prefix frontend run generate:api
+npm --prefix frontend run build
 ```
 
-配置优先级为 **环境变量 > `.env` > 代码默认值**。例如 `CANARY_MOCK=1 canary` 会临时启用 Mock 模式。
+前端产物构建到 `src/canary/web/` 并包含在 Python 包中。API 类型生成使用项目 `.venv/bin/python`。开发时可另启 `npm --prefix frontend run dev`；修改后端端口时同时修改 Vite 代理及报告 origin。
 
-采样数据库默认保存在 `data/platform.sqlite3`，报告保存在 `artifacts/reports/`。高级配置见 `.env.example`。
-
-#### 常用环境变量
-
-| 变量 | 作用 |
-|---|---|
-| `CANARY_MOCK=1` | 使用 Mock adapter，无需真实 iOS 设备 |
-| `CANARY_PORT=8000` | 指定服务端口 |
-| `CANARY_DEVICE_SELECTOR=auto|udid|tunnel` | 强制真机命令用 UDID 或 tunnel |
-| `CANARY_PREFER_TUNNEL=0|1` | iOS 17+ DVT 服务是否优先走 tunnel，默认 `1` |
-| `CANARY_PYTHON=/path/to/python` | 指定运行 pymobiledevice3 的 Python 解释器 |
-| `CANARY_SYSMON_INTERVAL_MS=1000` | sysmon 采样间隔 |
-| `CANARY_PID_REFRESH_SECONDS=5` | 目标 App PID 轮询间隔 |
-
-
-
-### API 认证
-
-可选的 `CANARY_API_TOKEN` 用于普通 API 与 WebSocket 认证，在 `.env` 中设置：
-
-```dotenv
-CANARY_API_TOKEN=your-secret-token
-```
-
-HTTP 请求使用 `Authorization: Bearer <token>` 或 `?token=...`。浏览器首次访问 `http://127.0.0.1:8000/?token=...` 后会将 token 缓存到 `sessionStorage`，后续 API 请求和 WebSocket 自动携带。
-
-页面、报告、静态资源、health 和 bootstrap 保持现有的免认证访问行为。未设置 token 时，接口无需认证。
-
-### iOS 17+ Tunnel 说明
-
-设备系统在 iOS 17+ 时，CPU、内存、FPS、应用耗电、PID 解析等 DVT 能力通常依赖 trusted tunnel。代码默认 `CANARY_PREFER_TUNNEL=1`，iOS 17+ 的 developer/DVT 命令会优先使用 `--tunnel <UDID>`。平台支持两种方式：
-
-1. 提前在系统里启动 `pymobiledevice3 remote tunneld`
-2. 在页面里点「启动 Tunneld」托管后台进程；托管模式实际运行 `sudo -n python -m pymobiledevice3 remote tunneld`，不会交互输入密码，当前终端没有 sudo 缓存时请改用手动命令
-
-推荐步骤：
-
-1. 插上手机，确认 `pymobiledevice3 usbmux list` 能看到设备
-2. **新开一个终端窗口**，以管理员权限运行（该进程需保持运行，不要关闭此窗口）：
-   ```bash
-   sudo python3 -m pymobiledevice3 remote tunneld
-   ```
-3. 打开目标 App 并保持在前台
-4. 回到网页点击「开始采集」
-
-### 运行测试
+浏览器测试使用独立 Mock 数据目录和端口：
 
 ```bash
-# 后端单元 / 集成测试
-pip install -e ".[device,test]"
-PYTHONPATH=src pytest -v
-
-# 前端单元测试 (Vitest)
-npm --prefix frontend run test
-
-# 前端生产构建（CI 推荐顺序）
-npm --prefix frontend run build
-
-# 前端 E2E (Playwright)：需先构建前端，并在 8000 端口启动 Mock 后端
-npm --prefix frontend run build
-
 # 终端 1
-PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app
-
+CANARY_MOCK=1 CANARY_PORT=8767 CANARY_DATA_DIR="$PWD/data-e2e" canary
 # 终端 2
-npm --prefix frontend run test:e2e
+PLAYWRIGHT_BASE_URL=http://127.0.0.1:8767 npm --prefix frontend run test:e2e
+```
+
+Android 只读诊断脚本会区分命令成功、有效目标记录和持续新增记录；保存时去除序列号及无关应用/系统网络明细：
+
+```bash
+python scripts/probe_android.py --serial '<adb serial>' \
+  --package com.storymatrix.drama --seconds 15 \
+  --output artifacts/android-probes/device.json
 ```
 
 ### 许可证
 
-本项目使用 [GPL-3.0](LICENSE) 许可证发布。
-
-### 更多信息
-
-- [新手入门 / Getting Started](GETTING_STARTED.md)
-- [更新日志 / Changelog](CHANGELOG.md)
-- [贡献指南 / Contributing](CONTRIBUTING.md)
-
----
-
-<a id="english"></a>
+[GPL-3.0-or-later](LICENSE)。iOS 集成使用 [pymobiledevice3](https://github.com/doronz88/pymobiledevice3)；Android 实现参考 SoloX 的采集思路，但帧率选择、数据口径和生命周期独立实现。
 
 ## English
 
-A real-time **iOS performance monitoring platform, native iOS 17+ support**.
-
-### Features
-
-- **Real-time Metrics** — CPU, memory, network, FPS, app energy, and battery temperature
-- **Web Console** — Browser-based UI with WebSocket live streaming
-- **Device & App Discovery** — Auto-detect USB-connected devices, one-click app selection
-- **iOS 17+ Tunnel Support** — DVT capabilities prefer trusted tunnel automatically
-- **Session Management** — Create/stop/delete sessions, heartbeat detection, auto-stop on client disconnect
-- **Threshold Alerts** — Custom CPU, memory, and battery-temperature thresholds with real-time alerts
-- **HTML Reports** — Self-contained ECharts reports with chart data, metric gaps, logs, and alerts
-- **Session Comparison** — Side-by-side comparison of multiple sessions
-- **Mock Mode** — Full UI experience without a real device
-- **PID Monitoring** — Automatically handles app exit/restart without manual intervention
-- **Auto Retry** — Process-bound streams retry on failure (up to 3 times) and record metric gaps
-
-
-### Tech Stack
-
-- **Backend**: Python 3.11+ / FastAPI / uvicorn / WebSocket / Pydantic v2
-- **Frontend**: React 19 / TypeScript 5 / Vite 5 / React Router 7 / TanStack Query 5 / openapi-fetch / ECharts
-- **Type Contract**: Backend OpenAPI → `openapi-typescript` auto-generates `frontend/src/api/schema.ts`, shared by both sides
-- **Database**: SQLite (WAL mode)
-- **Device Interaction**: pymobiledevice3 CLI
-- **Testing**: pytest (backend) / Vitest (frontend unit) / Playwright (frontend E2E)
-
-### Architecture
-
-```
-┌─────────────────────────────────────────────────┐
-│                  Web Browser                     │
-│            (WebSocket live stream)               │
-└──────────────────────┬──────────────────────────┘
-                       │
-┌──────────────────────▼──────────────────────────┐
-│              FastAPI Server                       │
-│  ┌──────────┐ ┌───────────┐ ┌────────────────┐  │
-│  │ Session   │ │ Event Bus │ │ Report Engine  │  │
-│  │ Manager   │ │           │ │                │  │
-│  └─────┬────┘ └───────────┘ └────────────────┘  │
-│        │                                         │
-│  ┌─────▼──────────────────────────────────────┐  │
-│  │           Adapter Layer                     │  │
-│  │  ┌─────────────────┐ ┌──────────────────┐  │  │
-│  │  │ Pymobiledevice3 │ │  Mock Adapter    │  │  │
-│  │  │   CLI Adapter   │ │  (simulated)     │  │  │
-│  │  └────────┬────────┘ └──────────────────┘  │  │
-│  └───────────┼────────────────────────────────┘  │
-└──────────────┼───────────────────────────────────┘
-               │
-┌──────────────▼───────────────────────────────────┐
-│          pymobiledevice3 CLI                      │
-│     (USB → iOS Device)                            │
-└──────────────────────────────────────────────────┘
-```
-
-### Quick Start
-
-**Requirements**: Python 3.11+; Node.js 18+ if you develop or rebuild the frontend
+Canary is a local iOS / Android performance capture tool. Connect a phone by USB and use the browser dashboard to collect metrics, inspect sessions, compare compatible results, and export self-contained reports. The runtime is one local Python service.
 
 ```bash
-# 1. Clone the repository
-git clone https://github.com/GuLu-Mi/Canary.git
-cd canary
-
-# 2. Install dependencies
-pip install -e ".[device]"
-
-# If you don't need a real iOS device (Mock mode), just run:
-pip install -e .
-
-# 3. Initialize configuration (interactive wizard)
-canary-init
-
-# 4. Start the platform
-canary
-
-# Or try Mock mode (no real device needed)
-CANARY_MOCK=1 canary
+uv run --extra device canary
 ```
 
-Open your browser at `http://127.0.0.1:8000`.
+Android requires SDK Platform Tools and authorized USB debugging. Optional `aapt2` resolves APK app labels. iOS 17+ usually requires a trusted tunnel started with the same virtual environment. Mock mode includes both platforms and never invokes ADB.
 
-The repository normally includes a runnable frontend build. If you cleaned `src/canary/web/`, changed frontend code, or see `Frontend assets are missing`, run:
+Android captures process CPU, RSS/PSS, device screen FPS from SurfaceFlinger FrameTimeline, and verified application UID traffic. FrameTimeline requires Android 12+ and measures actual presented display frames rather than the configured refresh rate. Device screen FPS continues across app, picture-in-picture, and home screen transitions; CPU, memory, and network retain the selected app scope. Unknown values remain missing, and incompatible sources are not numerically compared. Android energy and battery temperature are not collected.
 
-```bash
-npm --prefix frontend install
-npm --prefix frontend run build
-```
+The default database is `data/platform.sqlite3`; normal startup needs no environment overrides. The first hardware validation target is Samsung S25 Ultra / Android 16 / DramaBox on macOS. Other Android 10+ devices are capability-probed rather than assumed compatible.
 
-Mock mode shows one `Mock iPhone 16 Pro`; the app list contains `com.demo.shopping`, `com.demo.video`, and `com.demo.superapp`.
-
-> **Note**: For iOS 17+ devices, DVT metrics usually require a trusted tunnel first. See [iOS 17+ Tunnel](#ios-17-tunnel).
-
-### Metrics, Reports, And Alerts
-
-- **CPU**: `cpu_usage`, normalized to 0~100 when CPU core count is known; otherwise Canary keeps the raw pymobiledevice3 value.
-- **Memory**: `phys_footprint_mb` and `resident_size_mb`; the memory threshold maps to `phys_footprint_mb`.
-- **Network**: `app_network_kbps`, aggregated by pcapd in roughly one-second KB/s windows; idle windows emit 0.
-- **FPS**: `app_fps`.
-- **Energy**: `app_energy_impact` and `battery_temp_c`; this is not battery percentage.
-- **Threshold alerts**: blank fields disable the alert; CPU threshold is capped at 100; repeated alerts for the same metric are throttled to one every 10 seconds.
-- **Session compare**: supports terminal `finished` and `error` sessions, comparing average, peak, and "right minus left" deltas.
-
-### Frontend Architecture
-
-The frontend is a standalone React + Vite project, but **the user-facing runtime is still a single FastAPI process**:
-
-- **Development**: The Vite dev server (default `http://127.0.0.1:5173`) runs alongside FastAPI (default `http://127.0.0.1:8000`). Vite proxies `/api` and `/ws` to the backend; standalone HTML reports point back to 8000 through `VITE_CANARY_REPORT_ORIGIN`.
-- **Production**: The repository includes a built SPA; `npm --prefix frontend run build` refreshes `src/canary/web/` (`index.html` + `assets/`). FastAPI then:
-  - mounts `/assets/*` via `StaticFiles` from `web/assets/`;
-  - serves `/`, `/reports`, and any unmatched non-API path with `web/index.html` (SPA fallback);
-  - keeps `/reports/{session_id}` rendered by Python as a **self-contained HTML report** that embeds `report_assets/echarts.min.js`, chart payloads, metric gaps, logs, and alerts.
-- **Type contract**: `scripts/export_openapi.py` dumps the OpenAPI schema. `npm run generate:api` regenerates `src/api/schema.ts`, which together with `openapi-fetch` gives the frontend an end-to-end typed API client.
-- **Key backend endpoints**:
-  - `GET /api/bootstrap` — replaces the old `window.__APP_STATE__` Jinja injection; fetched once at app startup.
-  - `GET /api/reports/sessions` — used by `/reports`, returns the full session history (unlike `/api/sessions`, which defaults to the latest 100).
-
-### Frontend Development
-
-```bash
-# Terminal 1: start the backend in mock mode
-PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app
-
-# Terminal 2: start the Vite dev server
-npm --prefix frontend install
-npm --prefix frontend run dev
-```
-
-Open `http://127.0.0.1:5173`.
-
-`frontend/.env.development` defaults to:
-
-```bash
-VITE_CANARY_REPORT_ORIGIN=http://127.0.0.1:8000
-```
-
-If the backend is not on port 8000, update both `frontend/vite.config.ts` proxy targets and this report origin.
-
-> After editing `src/canary/schemas.py` or any API route's `response_model`, regenerate the TS types:
-> ```bash
-> npm --prefix frontend run generate:api
-> ```
-
-### Build Frontend Into The Python Package
-
-Build output lands in `src/canary/web/`. `pyproject.toml` declares `templates/*.html`, `report_assets/*.js`, `web/index.html`, and `web/assets/*` as package data, so `pip install` is enough to ship the SPA and standalone report runtime inside the wheel:
-
-```bash
-npm --prefix frontend run build
-PYTHONPATH=src CANARY_MOCK=1 python3 -m canary.app
-```
-
-### Configuration
-
-Settings live in `.env` at the project root. Run `canary-init` to choose a local port (default 8000) and create the file; then run `canary`. The wizard asks before overwriting an existing `.env`.
-
-Alternatively, copy and edit the sample:
-
-```bash
-cp .env.example .env
-```
-
-Priority: **environment variables > `.env` > code defaults**. For example, `CANARY_MOCK=1 canary` temporarily enables Mock mode.
-
-The local database defaults to `data/platform.sqlite3`, and reports go to `artifacts/reports/`. See `.env.example` for advanced settings.
-
-#### Common Environment Variables
-
-| Variable | Purpose |
-|---|---|
-| `CANARY_MOCK=1` | Use the Mock adapter without a real iOS device |
-| `CANARY_PORT=8000` | Override the backend port |
-| `CANARY_DEVICE_SELECTOR=auto|udid|tunnel` | Force real-device commands to use UDID or tunnel |
-| `CANARY_PREFER_TUNNEL=0|1` | Prefer tunnel for iOS 17+ DVT services; default is `1` |
-| `CANARY_PYTHON=/path/to/python` | Python interpreter used to run pymobiledevice3 |
-| `CANARY_SYSMON_INTERVAL_MS=1000` | sysmon sampling interval |
-| `CANARY_PID_REFRESH_SECONDS=5` | target app PID polling interval |
-
-
-
-### API Authentication
-
-Optionally set `CANARY_API_TOKEN` in `.env` to authenticate regular API calls and WebSockets:
-
-```dotenv
-CANARY_API_TOKEN=your-secret-token
-```
-
-HTTP accepts `Authorization: Bearer <token>` or `?token=...`. Visit `http://127.0.0.1:8000/?token=...` once; the frontend caches it in `sessionStorage` and attaches it to later API requests and WebSocket URLs.
-
-Pages, reports, static assets, health, and bootstrap retain their existing unauthenticated access. Without a token, endpoints require no authentication.
-
-### iOS 17+ Tunnel
-
-On iOS 17+, DVT capabilities such as CPU, memory, FPS, app energy, and PID lookup usually require a trusted tunnel. Canary defaults to `CANARY_PREFER_TUNNEL=1`, so iOS 17+ developer/DVT commands prefer `--tunnel <UDID>`. Two options:
-
-1. Start `pymobiledevice3 remote tunneld` beforehand
-2. Click "Start Tunneld" in the web UI; managed mode runs `sudo -n python -m pymobiledevice3 remote tunneld`, so it never asks for a password interactively. If the current terminal has no sudo timestamp, use the manual command instead.
-
-Recommended steps:
-
-1. Connect your iPhone and verify with `pymobiledevice3 usbmux list`
-2. **Open a new terminal window** and run with admin privileges (keep this process running):
-   ```bash
-   sudo python3 -m pymobiledevice3 remote tunneld
-   ```
-3. Open the target app and keep it in the foreground
-4. Go to the web UI and click "Start Session"
-
-### Running Tests
-
-```bash
-# Backend unit / integration tests
-pip install -e ".[device,test]"
-PYTHONPATH=src pytest -v
-
-# Frontend unit tests (Vitest)
-npm --prefix frontend run test
-
-# Frontend production build (recommended order in CI)
-npm --prefix frontend run build
-
-# Frontend E2E (Playwright): build frontend assets and start the mock backend on port 8000 first
-npm --prefix frontend run build
-
-# Terminal 1
-PYTHONPATH=src CANARY_MOCK=1 CANARY_PORT=8000 python3 -m canary.app
-
-# Terminal 2
-npm --prefix frontend run test:e2e
-```
-
-### License
-
-This project is licensed under [GPL-3.0](LICENSE).
-
-### More Info
-
-- [Getting Started](GETTING_STARTED.md)
-- [Changelog](CHANGELOG.md)
-- [Contributing Guide](CONTRIBUTING.md)
+See [GETTING_STARTED.md](GETTING_STARTED.md) for setup and troubleshooting, and [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.

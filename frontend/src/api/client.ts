@@ -32,6 +32,13 @@ const authMiddleware: Middleware = {
 
 apiClient.use(authMiddleware);
 
+function errorMessage(detail: unknown): string {
+ if (typeof detail === "string") return detail;
+ if (Array.isArray(detail)) return detail.map(item=>errorMessage(item)).join("；");
+ if (detail && typeof detail === "object") { const item = detail as Record<string,unknown>; return String(item.message ?? item.msg ?? item.reason ?? JSON.stringify(detail)); }
+ return String(detail);
+}
+
 export async function assertOk<T>(result: {
   data?: T;
   error?: unknown;
@@ -40,7 +47,7 @@ export async function assertOk<T>(result: {
   if (result.error || !result.response.ok || result.data === undefined) {
     const message =
       typeof result.error === "object" && result.error && "detail" in result.error
-        ? String((result.error as { detail: unknown }).detail)
+        ? errorMessage((result.error as { detail: unknown }).detail)
         : `请求失败 (${result.response.status})`;
     throw new Error(message);
   }

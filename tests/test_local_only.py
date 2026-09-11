@@ -26,10 +26,11 @@ def test_bootstrap_describes_local_capture(tmp_path):
         bootstrap = client.get("/api/bootstrap").json()
         assert set(bootstrap) == {
             "app_name", "adapter_mode", "tunneld_running", "tunneld_command", "default_metrics",
-            "session_heartbeat_interval_sec",
+            "session_heartbeat_interval_sec", "providers",
         }
         assert bootstrap["adapter_mode"] == "mock"
+        assert bootstrap["default_metrics"] == ["cpu", "memory", "fps", "network", "energy"]
         assert client.get("/api/health").json() == {
             "ok": True, "adapter_mode": "mock", "tunneld_running": True,
         }
-        assert client.get("/api/devices").json()
+        assert client.get("/api/devices").json()["devices"]

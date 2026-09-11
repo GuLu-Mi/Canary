@@ -1,3 +1,4 @@
+from helpers import add_sample, create_test_session
 import json
 import os
 import re
@@ -5,11 +6,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from canary.db import Database
 from canary.reporting import ReportRenderer
-from canary.schemas import SessionCreateRequest
+from canary.schemas import CaptureRequest
 
 
 class ReportTests(unittest.TestCase):
@@ -18,11 +18,11 @@ class ReportTests(unittest.TestCase):
         self.addCleanup(self.temp_dir.cleanup)
         self.db = Database(Path(self.temp_dir.name) / "report.sqlite3")
         self.renderer = ReportRenderer(Path(__file__).parents[1] / "src/canary/templates")
-        self.session = self.db.create_session(SessionCreateRequest(
-            device_udid="sample-device",
-            bundle_id="com.example.app",
+        self.session = create_test_session(self.db, CaptureRequest(
+            device_id="sample-device",
+            app_id="com.example.app",
             session_name="Report <sample>",
-            metrics=["cpu", "battery"],
+            groups=["cpu", "memory", "energy"],
         ))
         self.session_id = self.session["id"]
         self.db.update_session_status(
@@ -49,27 +49,14 @@ class ReportTests(unittest.TestCase):
         self.assertIn("com.example.app", html)
         self.assertIn("2026-09-10 08:00:00", html)
 
-    def test_report_explains_unavailable_temperature_even_without_null_samples(self):
+    def test_report_explains_collection_failure_without_samples(self):
         self.db.add_metric_stream_event(
-            self.session_id, "battery", "unavailable", ts="2026-09-10T00:00:10+00:00",
-            payload={"message": "设备未提供温度数据，其他指标仍可正常采集。"},
+            self.session_id, "cpu_usage", "unsupported", ts="2026-09-10T00:00:10+00:00",
+            payload={"message": "应用性能数据读取失败"},
         )
         html = re.sub(r"<script\b.*?</script>", "", self.render(), flags=re.S)
-        self.assertIn("电池温度", html)
-        self.assertIn("设备未提供温度数据，其他指标仍可正常采集。", html)
-
-    def test_report_keeps_temperature_failure_after_an_unavailable_reading(self):
-        self.db.add_metric_stream_event(
-            self.session_id, "battery", "unavailable", ts="2026-09-10T00:00:10+00:00",
-            payload={"message": "设备未提供实时温度"},
-        )
-        self.db.add_metric_stream_event(
-            self.session_id, "battery", "failed", ts="2026-09-10T00:00:20+00:00",
-            payload={"message": "电池诊断读取失败"},
-        )
-        html = re.sub(r"<script\b.*?</script>", "", self.render(), flags=re.S)
-        self.assertIn("电池温度", html)
-        self.assertIn("电池诊断读取失败", html)
+        self.assertIn("CPU 使用率", html)
+        self.assertIn("应用性能数据读取失败", html)
 
     def test_event_summary_keeps_alert_count_visible_and_shows_failure_reason(self):
         self.db.add_alert(self.session_id, "warning", "cpu_usage", "CPU above threshold")
@@ -86,13 +73,12 @@ class ReportTests(unittest.TestCase):
     def test_offline_payload_preserves_cumulative_energy_timestamps_and_gaps(self):
         for second, value in [(0, 1), (30, 6), (60, 9)]:
             timestamp = f"2026-09-10T00:{second // 60:02d}:{second % 60:02d}+00:00"
-            with patch("canary.db.utc_now_iso", return_value=timestamp):
-                self.db.add_metric(self.session_id, "app_energy_impact", "process", value, "分")
+            add_sample(self.db, self.session_id, "app_energy_impact", value, ts=timestamp, elapsed_sec=second)
         self.db.add_metric_stream_event(
-            self.session_id, "energy", "interrupted", ts="2026-09-10T00:00:10+00:00",
+            self.session_id, "app_energy_impact", "gap", ts="2026-09-10T00:00:10+00:00",
         )
         self.db.add_metric_stream_event(
-            self.session_id, "energy", "recovered", ts="2026-09-10T00:00:20+00:00",
+            self.session_id, "app_energy_impact", "collecting", ts="2026-09-10T00:00:20+00:00",
         )
         html = self.render()
         payloads = re.findall(
@@ -121,15 +107,14 @@ class ReportTests(unittest.TestCase):
             started_at="2026-09-10T10:43:10+00:00", ended_at="2026-09-10T10:46:20+00:00",
         )
         # The last sample arrives after the session ends and must not extend the axis.
-        for timestamp, value in [
-            ("2026-09-10T10:43:10+00:00", 10),
-            ("2026-09-10T10:44:40+00:00", 20),
-            ("2026-09-10T10:46:20+00:00", 30),
-            ("2026-09-10T10:46:26+00:00", 40),
+        for elapsed, timestamp, value in [
+            (0, "2026-09-10T10:43:10+00:00", 10),
+            (90, "2026-09-10T10:44:40+00:00", 20),
+            (190, "2026-09-10T10:46:20+00:00", 30),
+            (196, "2026-09-10T10:46:26+00:00", 40),
         ]:
-            with patch("canary.db.utc_now_iso", return_value=timestamp):
-                self.db.add_metric(self.session_id, "cpu_usage", "process", value, "%")
-                self.db.add_metric(self.session_id, "phys_footprint_mb", "process", value * 10, "MB")
+            add_sample(self.db, self.session_id, "cpu_usage", value, ts=timestamp, elapsed_sec=elapsed)
+            add_sample(self.db, self.session_id, "phys_footprint_mb", value * 10, ts=timestamp, elapsed_sec=elapsed)
         report = Path(self.temp_dir.name) / "report.html"
         report.write_text(self.render(), encoding="utf-8")
         result = subprocess.run(

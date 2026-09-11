@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ..schemas import AppInfo, DeviceInfo
+from ..metric_catalog import device_id_for
 from ..settings import Settings
 from ..utils import utc_now
 from .base import (
@@ -39,6 +40,7 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
         self.settings = settings
         self.python_bin = settings.pymobiledevice3_python
         self._tunneld_handle: StreamHandle | None = None
+        self._native_ids: dict[str, str] = {}
 
     def _base_command(self) -> list[str]:
         return [self.python_bin, "-m", "pymobiledevice3", "--no-color"]
@@ -60,17 +62,30 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
             )
         return None
 
+    @staticmethod
+    def ios_major(device: DeviceInfo) -> int:
+        try:
+            return int((device.os_version or "0").split(".")[0])
+        except ValueError:
+            return 0
+
+    def _native_id(self, device: DeviceInfo) -> str:
+        try:
+            return self._native_ids[device.device_id]
+        except KeyError as exc:
+            raise AdapterError("设备尚未发现，请刷新设备列表") from exc
+
     def _device_args(self, device: DeviceInfo, *, developer: bool = False) -> list[str]:
         mode = self.settings.device_selector_mode
         if mode == "udid":
-            return ["--udid", device.udid]
+            return ["--udid", self._native_id(device)]
         if mode == "tunnel":
-            return ["--tunnel", device.udid]
+            return ["--tunnel", self._native_id(device)]
         if developer and self.settings.prefer_tunnel_for_ios17:
-            ios_major = device.ios_major
+            ios_major = self.ios_major(device)
             if ios_major is not None and ios_major >= 17:
-                return ["--tunnel", device.udid]
-        return ["--udid", device.udid]
+                return ["--tunnel", self._native_id(device)]
+        return ["--udid", self._native_id(device)]
 
     def _helper_env(self) -> dict[str, str]:
         env = os.environ.copy()
@@ -83,7 +98,7 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
         mode = self.settings.device_selector_mode
         if mode in {"udid", "tunnel"}:
             return mode
-        if self.settings.prefer_tunnel_for_ios17 and (device.ios_major or 0) >= 17:
+        if self.settings.prefer_tunnel_for_ios17 and (self.ios_major(device) or 0) >= 17:
             return "tunnel"
         return "udid"
 
@@ -96,7 +111,7 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
             "--selector",
             self._helper_selector(device),
             "--device",
-            device.udid,
+            self._native_id(device),
             "--pid",
             str(pid),
             "--output",
@@ -148,12 +163,17 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
             connection_type = (item.get("ConnectionType") or "").strip()
             if connection_type and connection_type.upper() != "USB":
                 continue
+            native_id = item.get("UniqueDeviceID") or item.get("Identifier")
+            if not native_id:
+                continue
+            public_id = device_id_for("ios", native_id)
+            self._native_ids[public_id] = native_id
             devices.append(
                 DeviceInfo(
-                    udid=item.get("UniqueDeviceID") or item.get("Identifier") or "",
+                    device_id=public_id,
                     name=item.get("DeviceName") or item.get("Identifier") or "Unknown iOS Device",
-                    product_type=item.get("ProductType"),
-                    product_version=item.get("ProductVersion"),
+                    model=item.get("ProductType"),
+                    os_version=item.get("ProductVersion"),
                     build_version=item.get("BuildVersion"),
                     connection_type=connection_type or None,
                     device_class=item.get("DeviceClass"),
@@ -189,22 +209,22 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
             iterable = []
             for item in data:
                 if isinstance(item, dict):
-                    bundle_id = item.get("CFBundleIdentifier") or item.get("bundleIdentifier") or item.get("BundleIdentifier")
-                    if bundle_id:
-                        iterable.append((bundle_id, item))
+                    app_id = item.get("CFBundleIdentifier") or item.get("bundleIdentifier") or item.get("BundleIdentifier")
+                    if app_id:
+                        iterable.append((app_id, item))
         else:
             iterable = []
 
-        for bundle_id, metadata in iterable:
+        for app_id, metadata in iterable:
             if not isinstance(metadata, dict):
                 continue
             apps.append(
                 AppInfo(
-                    bundle_id=bundle_id,
+                    app_id=app_id,
                     name=metadata.get("CFBundleDisplayName")
                     or metadata.get("CFBundleName")
                     or metadata.get("DisplayName")
-                    or bundle_id,
+                    or app_id,
                     app_type=metadata.get("ApplicationType"),
                     version=metadata.get("CFBundleVersion"),
                     short_version=metadata.get("CFBundleShortVersionString"),
@@ -215,13 +235,13 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
         apps.sort(key=lambda item: item.name.lower())
         return apps
 
-    async def get_process_pid(self, device: DeviceInfo, bundle_id: str) -> int | None:
+    async def get_process_pid(self, device: DeviceInfo, app_id: str) -> int | None:
         command = self._base_command() + [
             "developer",
             "dvt",
             "process-id-for-bundle-id",
             *self._device_args(device, developer=True),
-            bundle_id,
+            app_id,
         ]
         try:
             result = await self._run(command, timeout=30.0, check=False)
@@ -241,15 +261,6 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
             return None
         # PID 0 不是有效的用户应用进程，过滤掉
         return pid if pid > 0 else None
-
-    async def get_battery_snapshot(self, device: DeviceInfo) -> dict[str, Any]:
-        data = await self._run_json(
-            self._base_command() + ["diagnostics", "battery", "single", *self._device_args(device)],
-            timeout=20.0,
-        )
-        if not isinstance(data, dict):
-            raise AdapterError("Unexpected battery payload")
-        return data
 
     async def _spawn_lines(self, command: list[str]) -> SubprocessLineStream:
         process = await asyncio.create_subprocess_exec(

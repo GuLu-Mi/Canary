@@ -55,7 +55,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/devices/{udid}/apps": {
+    "/api/devices/{device_id}/apps": {
         parameters: {
             query?: never;
             header?: never;
@@ -63,7 +63,41 @@ export interface paths {
             cookie?: never;
         };
         /** List Apps */
-        get: operations["list_apps_api_devices__udid__apps_get"];
+        get: operations["list_apps_api_devices__device_id__apps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{device_id}/apps/{app_id}/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** App Metadata */
+        get: operations["app_metadata_api_devices__device_id__apps__app_id__metadata_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/devices/{device_id}/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Capabilities */
+        get: operations["capabilities_api_devices__device_id__capabilities_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -118,6 +152,23 @@ export interface paths {
         put?: never;
         /** Start Session */
         post: operations["start_session_api_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/preflight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preflight */
+        post: operations["preflight_api_sessions_preflight_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -216,30 +267,139 @@ export interface components {
     schemas: {
         /** AppInfo */
         AppInfo: {
+            /** App Id */
+            app_id: string;
             /** App Type */
             app_type?: string | null;
-            /** Bundle Id */
-            bundle_id: string;
             /** Executable Name */
             executable_name?: string | null;
             /** Name */
             name: string;
+            /**
+             * Name Source
+             * @default system
+             * @enum {string}
+             */
+            name_source: "system" | "apk" | "override" | "package_fallback";
             /** Raw */
             raw?: {
                 [key: string]: unknown;
             };
             /** Short Version */
             short_version?: string | null;
+            /** Uid */
+            uid?: number | null;
+            /** User Id */
+            user_id?: number | null;
             /** Version */
             version?: string | null;
+        };
+        /** AppListResponse */
+        AppListResponse: {
+            /** Apps */
+            apps: components["schemas"]["AppInfo"][];
+            /**
+             * Names Loading
+             * @default false
+             */
+            names_loading: boolean;
+            /** User Id */
+            user_id?: number | null;
+        };
+        /** AppMetadataResponse */
+        AppMetadataResponse: {
+            app: components["schemas"]["AppInfo"];
+            /** Message */
+            message?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "pending" | "unavailable";
+        };
+        /** CapabilityResponse */
+        CapabilityResponse: {
+            app?: components["schemas"]["AppInfo"] | null;
+            /** App Id */
+            app_id: string;
+            /** Capabilities */
+            capabilities: components["schemas"]["MetricCapability"][];
+            /** Checked At */
+            checked_at: string;
+            /** Device Id */
+            device_id: string;
+            /** Processes */
+            processes?: components["schemas"]["ProcessTarget"][];
+            /** User Id */
+            user_id?: number | null;
+        };
+        /** CapturePlan */
+        CapturePlan: {
+            app: components["schemas"]["AppInfo"];
+            /** Definitions */
+            definitions: components["schemas"]["MetricDefinition"][];
+            device: components["schemas"]["DeviceInfo"];
+            /** Intervals Ms */
+            intervals_ms?: {
+                [key: string]: number;
+            };
+            target: components["schemas"]["ProcessTarget"];
+            /** Unavailable Metrics */
+            unavailable_metrics?: {
+                [key: string]: string;
+            };
+            /** Warnings */
+            warnings?: string[];
+        };
+        /** CaptureRequest */
+        CaptureRequest: {
+            /** App Id */
+            app_id: string;
+            /** App Name Override */
+            app_name_override?: string | null;
+            /** Device Id */
+            device_id: string;
+            /** Duration Sec */
+            duration_sec?: number | null;
+            /** Experimental Metrics */
+            experimental_metrics?: string[];
+            /** Groups */
+            groups: ("cpu" | "memory" | "fps" | "network" | "energy")[];
+            /** Process Pid */
+            process_pid?: number | null;
+            /** Session Name */
+            session_name?: string | null;
+            /** Thresholds */
+            thresholds?: {
+                [key: string]: number;
+            };
+            /** User Id */
+            user_id?: number | null;
+        };
+        /** CompareMetric */
+        CompareMetric: {
+            /** Avg Delta */
+            avg_delta?: number | null;
+            /** Comparable */
+            comparable: boolean;
+            /** Left Avg */
+            left_avg?: number | null;
+            /** Left Max */
+            left_max?: number | null;
+            /** Max Delta */
+            max_delta?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /** Right Avg */
+            right_avg?: number | null;
+            /** Right Max */
+            right_max?: number | null;
         };
         /** CompareSessionResponse */
         CompareSessionResponse: {
             /** Diff */
             diff?: {
-                [key: string]: {
-                    [key: string]: number | null;
-                };
+                [key: string]: components["schemas"]["CompareMetric"];
             };
             left?: components["schemas"]["SessionSummary"] | null;
             right?: components["schemas"]["SessionSummary"] | null;
@@ -252,6 +412,8 @@ export interface components {
             app_name: string;
             /** Default Metrics */
             default_metrics: string[];
+            /** Providers */
+            providers?: components["schemas"]["ProviderStatus"][];
             /** Session Heartbeat Interval Sec */
             session_heartbeat_interval_sec: number;
             /** Tunneld Command */
@@ -268,6 +430,8 @@ export interface components {
         };
         /** DeviceInfo */
         DeviceInfo: {
+            /** Api Level */
+            api_level?: number | null;
             /** Build Version */
             build_version?: string | null;
             /** Connection Type */
@@ -276,20 +440,39 @@ export interface components {
             cpu_core_count?: number | null;
             /** Device Class */
             device_class?: string | null;
+            /** Device Id */
+            device_id: string;
             /** Last Seen At */
             last_seen_at?: string | null;
+            /** Model */
+            model?: string | null;
             /** Name */
             name: string;
-            /** Product Type */
-            product_type?: string | null;
-            /** Product Version */
-            product_version?: string | null;
+            /** Os Version */
+            os_version?: string | null;
+            /**
+             * Platform
+             * @default ios
+             * @enum {string}
+             */
+            platform: "ios" | "android";
             /** Raw */
             raw?: {
                 [key: string]: unknown;
             };
-            /** Udid */
-            udid: string;
+            /**
+             * State
+             * @default ready
+             * @enum {string}
+             */
+            state: "ready" | "unauthorized" | "offline";
+        };
+        /** DiscoveryResult */
+        DiscoveryResult: {
+            /** Devices */
+            devices: components["schemas"]["DeviceInfo"][];
+            /** Providers */
+            providers: components["schemas"]["ProviderStatus"][];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -304,6 +487,27 @@ export interface components {
             ok: boolean;
             /** Tunneld Running */
             tunneld_running: boolean;
+        };
+        /** MetricCapability */
+        MetricCapability: {
+            /** Action */
+            action?: string | null;
+            /** Definitions */
+            definitions?: components["schemas"]["MetricDefinition"][];
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "cpu" | "memory" | "fps" | "network" | "energy";
+            /** Message */
+            message?: string | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "available" | "needs_action" | "experimental" | "unsupported";
         };
         /** MetricCollectionState */
         MetricCollectionState: {
@@ -320,6 +524,41 @@ export interface components {
             /** Stream Name */
             stream_name: string;
         };
+        /** MetricDefinition */
+        MetricDefinition: {
+            /**
+             * Aggregation
+             * @enum {string}
+             */
+            aggregation: "gauge" | "rate" | "cumulative";
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "cpu" | "memory" | "fps" | "network" | "energy";
+            /** Label */
+            label: string;
+            /** Metric Id */
+            metric_id: string;
+            /** Normalization */
+            normalization: string;
+            /** Order */
+            order: number;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "main_process" | "selected_process" | "app_uid" | "shared_uid" | "device";
+            /**
+             * Semantics Version
+             * @default 1
+             */
+            semantics_version: number;
+            /** Source */
+            source: string;
+            /** Unit */
+            unit: string;
+        };
         /** MetricGap */
         MetricGap: {
             /** End Ts */
@@ -333,22 +572,40 @@ export interface components {
             /** Stream Name */
             stream_name: string;
         };
-        /** SessionCreateRequest */
-        SessionCreateRequest: {
-            /** Bundle Id */
-            bundle_id?: string | null;
-            /** Device Udid */
-            device_udid: string;
-            /** Duration Sec */
-            duration_sec?: number | null;
-            /** Metrics */
-            metrics?: ("cpu" | "memory" | "battery" | "network" | "fps" | "energy")[];
-            /** Session Name */
-            session_name?: string | null;
-            /** Thresholds */
-            thresholds?: {
-                [key: string]: number;
-            };
+        /** ProcessTarget */
+        ProcessTarget: {
+            /**
+             * Is Main
+             * @default true
+             */
+            is_main: boolean;
+            /** Pid */
+            pid: number;
+            /** Process Name */
+            process_name: string;
+            /** Starttime */
+            starttime?: number | null;
+            /** Uid */
+            uid?: number | null;
+        };
+        /** ProviderStatus */
+        ProviderStatus: {
+            /** Command */
+            command?: string | null;
+            /** Message */
+            message?: string | null;
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "ios" | "android";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "missing_dependency" | "error";
+            /** Tunnel Running */
+            tunnel_running?: boolean | null;
         };
         /** SessionDetailResponse */
         SessionDetailResponse: {
@@ -356,12 +613,18 @@ export interface components {
             alerts?: {
                 [key: string]: unknown;
             }[];
+            /** Definitions */
+            definitions?: components["schemas"]["MetricDefinition"][];
             /** Live */
             live: boolean;
             /** Logs */
             logs?: {
                 [key: string]: unknown;
             }[];
+            /** Memory Breakdown */
+            memory_breakdown?: {
+                [key: string]: unknown;
+            } | null;
             /** Metric Gaps */
             metric_gaps?: {
                 [key: string]: components["schemas"]["MetricGap"][];
@@ -398,10 +661,14 @@ export interface components {
         };
         /** SessionSummary */
         SessionSummary: {
-            /** Bundle Id */
-            bundle_id: string | null;
-            /** Device Udid */
-            device_udid: string;
+            /** App Id */
+            app_id: string | null;
+            /** App Name */
+            app_name?: string | null;
+            /** Device Id */
+            device_id: string;
+            /** Device Name */
+            device_name?: string | null;
             /** Duration Sec */
             duration_sec: number | null;
             /** Ended At */
@@ -412,8 +679,16 @@ export interface components {
             id: string;
             /** Metrics */
             metrics: string[];
+            /** Os Version */
+            os_version?: string | null;
             /** Pid */
             pid: number | null;
+            /**
+             * Platform
+             * @default ios
+             * @enum {string}
+             */
+            platform: "ios" | "android";
             /** Report Html Path */
             report_html_path?: string | null;
             /**
@@ -427,10 +702,16 @@ export interface components {
             started_at: string | null;
             /** Status */
             status: string;
+            /** Target */
+            target?: {
+                [key: string]: unknown;
+            };
             /** Thresholds */
             thresholds: {
                 [key: string]: number;
             };
+            /** User Id */
+            user_id?: number | null;
         };
         /** TunnelStartResponse */
         TunnelStartResponse: {
@@ -513,7 +794,9 @@ export interface operations {
     };
     list_devices_api_devices_get: {
         parameters: {
-            query?: never;
+            query?: {
+                refresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -526,17 +809,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeviceInfo"][];
+                    "application/json": components["schemas"]["DiscoveryResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
     };
-    list_apps_api_devices__udid__apps_get: {
+    list_apps_api_devices__device_id__apps_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                udid: string;
+                device_id: string;
             };
             cookie?: never;
         };
@@ -548,7 +840,76 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AppInfo"][];
+                    "application/json": components["schemas"]["AppListResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    app_metadata_api_devices__device_id__apps__app_id__metadata_get: {
+        parameters: {
+            query?: {
+                user_id?: number | null;
+            };
+            header?: never;
+            path: {
+                device_id: string;
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppMetadataResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    capabilities_api_devices__device_id__capabilities_get: {
+        parameters: {
+            query: {
+                app_id: string;
+                user_id?: number | null;
+                process_pid?: number | null;
+            };
+            header?: never;
+            path: {
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityResponse"];
                 };
             };
             /** @description Validation Error */
@@ -642,7 +1003,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SessionCreateRequest"];
+                "application/json": components["schemas"]["CaptureRequest"];
             };
         };
         responses: {
@@ -653,6 +1014,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preflight_api_sessions_preflight_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapturePlan"];
                 };
             };
             /** @description Validation Error */

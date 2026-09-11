@@ -1,15 +1,21 @@
 import type { SessionDetail } from "../api/types";
+import { iosCaptureDefinitions } from "./presentation-fixtures";
 
 export const sessionDetailFixture = {
   live: false,
+  definitions: iosCaptureDefinitions,
+  metric_gaps: {},
+  metric_states: {},
   session: {
     id: "session-1",
     session_name: "Baseline session",
-    device_udid: "MOCK-00008140",
-    bundle_id: "com.demo.shopping",
+    device_id: "MOCK-00008140",
+    device_name: "测试 iPhone",
+    app_id: "com.demo.shopping",
+    app_name: "抖音",
     pid: 4321,
     status: "finished",
-    metrics: ["cpu", "memory", "network", "fps", "battery"],
+    metrics: ["cpu", "memory", "fps", "network", "energy"],
     thresholds: {},
     duration_sec: 120,
     started_at: "2026-05-19 12:00:00",
@@ -25,36 +31,31 @@ export const sessionDetailFixture = {
     app_network_kbps: { count: 2, min: 80, max: 120, avg: 100 },
     app_fps: { count: 2, min: 58, max: 60, avg: 59 },
     app_energy_impact: { count: 2, min: 1.2, max: 1.8, avg: 1.5 },
-    battery_temp_c: { count: 2, min: 35.2, max: 35.8, avg: 35.5 },
   },
   metrics: {
     cpu_usage: [
-      { ts: "2026-05-19 12:00:00", value: 10, unit: "%", payload: {} },
-      { ts: "2026-05-19 12:01:00", value: 40, unit: "%", payload: {} },
+      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 10, unit: "%", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 40, unit: "%", payload: {} },
     ],
     phys_footprint_mb: [
-      { ts: "2026-05-19 12:00:00", value: 300, unit: "MB", payload: {} },
-      { ts: "2026-05-19 12:01:00", value: 360, unit: "MB", payload: {} },
+      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 300, unit: "MB", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 360, unit: "MB", payload: {} },
     ],
     resident_size_mb: [
-      { ts: "2026-05-19 12:00:00", value: 200, unit: "MB", payload: {} },
-      { ts: "2026-05-19 12:01:00", value: 240, unit: "MB", payload: {} },
+      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 200, unit: "MB", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 240, unit: "MB", payload: {} },
     ],
     app_network_kbps: [
-      { ts: "2026-05-19 12:00:30", value: 80, unit: "KB/s", payload: {} },
-      { ts: "2026-05-19 12:01:00", value: 120, unit: "KB/s", payload: {} },
+      { ts: "2026-05-19 12:00:30", elapsed_sec: 30, window_sec: 1, value: 80, unit: "KB/s", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 120, unit: "KB/s", payload: {} },
     ],
     app_fps: [
-      { ts: "2026-05-19 12:00:00", value: 58, unit: "FPS", payload: {} },
-      { ts: "2026-05-19 12:01:00", value: 60, unit: "FPS", payload: {} },
+      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 58, unit: "FPS", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 60, unit: "FPS", payload: {} },
     ],
     app_energy_impact: [
-      { ts: "2026-05-19 12:00:00", value: 1.2, unit: "分", payload: {} },
-      { ts: "2026-05-19 12:01:00", value: 1.8, unit: "分", payload: {} },
-    ],
-    battery_temp_c: [
-      { ts: "2026-05-19 12:00:00", value: 35.2, unit: "℃", payload: {} },
-      { ts: "2026-05-19 12:01:00", value: 35.8, unit: "℃", payload: {} },
+      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 1.2, unit: "分", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 1.8, unit: "分", payload: {} },
     ],
   },
   logs: [

@@ -3,6 +3,10 @@
     "schemas": {
       "AppInfo": {
         "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
           "app_type": {
             "anyOf": [
               {
@@ -13,10 +17,6 @@
               }
             ],
             "title": "App Type"
-          },
-          "bundle_id": {
-            "title": "Bundle Id",
-            "type": "string"
           },
           "executable_name": {
             "anyOf": [
@@ -31,6 +31,17 @@
           },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "name_source": {
+            "default": "system",
+            "enum": [
+              "system",
+              "apk",
+              "override",
+              "package_fallback"
+            ],
+            "title": "Name Source",
             "type": "string"
           },
           "raw": {
@@ -49,6 +60,28 @@
             ],
             "title": "Short Version"
           },
+          "uid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uid"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
           "version": {
             "anyOf": [
               {
@@ -62,27 +95,392 @@
           }
         },
         "required": [
-          "bundle_id",
+          "app_id",
           "name"
         ],
         "title": "AppInfo",
+        "type": "object"
+      },
+      "AppListResponse": {
+        "properties": {
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/AppInfo"
+            },
+            "title": "Apps",
+            "type": "array"
+          },
+          "names_loading": {
+            "default": false,
+            "title": "Names Loading",
+            "type": "boolean"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "apps"
+        ],
+        "title": "AppListResponse",
+        "type": "object"
+      },
+      "AppMetadataResponse": {
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/AppInfo"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "pending",
+              "unavailable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "state"
+        ],
+        "title": "AppMetadataResponse",
+        "type": "object"
+      },
+      "CapabilityResponse": {
+        "properties": {
+          "app": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AppInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/MetricCapability"
+            },
+            "title": "Capabilities",
+            "type": "array"
+          },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "device_id": {
+            "title": "Device Id",
+            "type": "string"
+          },
+          "processes": {
+            "items": {
+              "$ref": "#/components/schemas/ProcessTarget"
+            },
+            "title": "Processes",
+            "type": "array"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "device_id",
+          "app_id",
+          "capabilities",
+          "checked_at"
+        ],
+        "title": "CapabilityResponse",
+        "type": "object"
+      },
+      "CapturePlan": {
+        "properties": {
+          "app": {
+            "$ref": "#/components/schemas/AppInfo"
+          },
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/MetricDefinition"
+            },
+            "title": "Definitions",
+            "type": "array"
+          },
+          "device": {
+            "$ref": "#/components/schemas/DeviceInfo"
+          },
+          "intervals_ms": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Intervals Ms",
+            "type": "object"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ProcessTarget"
+          },
+          "unavailable_metrics": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Unavailable Metrics",
+            "type": "object"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "device",
+          "app",
+          "target",
+          "definitions"
+        ],
+        "title": "CapturePlan",
+        "type": "object"
+      },
+      "CaptureRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "app_id": {
+            "minLength": 1,
+            "title": "App Id",
+            "type": "string"
+          },
+          "app_name_override": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Name Override"
+          },
+          "device_id": {
+            "minLength": 1,
+            "title": "Device Id",
+            "type": "string"
+          },
+          "duration_sec": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Sec"
+          },
+          "experimental_metrics": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Experimental Metrics",
+            "type": "array"
+          },
+          "groups": {
+            "items": {
+              "enum": [
+                "cpu",
+                "memory",
+                "fps",
+                "network",
+                "energy"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Groups",
+            "type": "array"
+          },
+          "process_pid": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Process Pid"
+          },
+          "session_name": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Name"
+          },
+          "thresholds": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Thresholds",
+            "type": "object"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "device_id",
+          "app_id",
+          "groups"
+        ],
+        "title": "CaptureRequest",
+        "type": "object"
+      },
+      "CompareMetric": {
+        "properties": {
+          "avg_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Delta"
+          },
+          "comparable": {
+            "title": "Comparable",
+            "type": "boolean"
+          },
+          "left_avg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Avg"
+          },
+          "left_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Left Max"
+          },
+          "max_delta": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Delta"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "right_avg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right Avg"
+          },
+          "right_max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Right Max"
+          }
+        },
+        "required": [
+          "comparable"
+        ],
+        "title": "CompareMetric",
         "type": "object"
       },
       "CompareSessionResponse": {
         "properties": {
           "diff": {
             "additionalProperties": {
-              "additionalProperties": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "type": "object"
+              "$ref": "#/components/schemas/CompareMetric"
             },
             "title": "Diff",
             "type": "object"
@@ -126,6 +524,13 @@
               "type": "string"
             },
             "title": "Default Metrics",
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            },
+            "title": "Providers",
             "type": "array"
           },
           "session_heartbeat_interval_sec": {
@@ -178,6 +583,17 @@
       },
       "DeviceInfo": {
         "properties": {
+          "api_level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Level"
+          },
           "build_version": {
             "anyOf": [
               {
@@ -222,6 +638,10 @@
             ],
             "title": "Device Class"
           },
+          "device_id": {
+            "title": "Device Id",
+            "type": "string"
+          },
           "last_seen_at": {
             "anyOf": [
               {
@@ -234,11 +654,22 @@
             ],
             "title": "Last Seen At"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "name": {
             "title": "Name",
             "type": "string"
           },
-          "product_type": {
+          "os_version": {
             "anyOf": [
               {
                 "type": "string"
@@ -247,34 +678,62 @@
                 "type": "null"
               }
             ],
-            "title": "Product Type"
+            "title": "Os Version"
           },
-          "product_version": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+          "platform": {
+            "default": "ios",
+            "enum": [
+              "ios",
+              "android"
             ],
-            "title": "Product Version"
+            "title": "Platform",
+            "type": "string"
           },
           "raw": {
             "additionalProperties": true,
             "title": "Raw",
             "type": "object"
           },
-          "udid": {
-            "title": "Udid",
+          "state": {
+            "default": "ready",
+            "enum": [
+              "ready",
+              "unauthorized",
+              "offline"
+            ],
+            "title": "State",
             "type": "string"
           }
         },
         "required": [
-          "udid",
+          "device_id",
           "name"
         ],
         "title": "DeviceInfo",
+        "type": "object"
+      },
+      "DiscoveryResult": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceInfo"
+            },
+            "title": "Devices",
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderStatus"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices",
+          "providers"
+        ],
+        "title": "DiscoveryResult",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -311,6 +770,77 @@
           "tunneld_running"
         ],
         "title": "HealthResponse",
+        "type": "object"
+      },
+      "MetricCapability": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/MetricDefinition"
+            },
+            "title": "Definitions",
+            "type": "array"
+          },
+          "group": {
+            "enum": [
+              "cpu",
+              "memory",
+              "fps",
+              "network",
+              "energy"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "needs_action",
+              "experimental",
+              "unsupported"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group",
+          "state"
+        ],
+        "title": "MetricCapability",
         "type": "object"
       },
       "MetricCollectionState": {
@@ -375,6 +905,83 @@
         "title": "MetricCollectionState",
         "type": "object"
       },
+      "MetricDefinition": {
+        "properties": {
+          "aggregation": {
+            "enum": [
+              "gauge",
+              "rate",
+              "cumulative"
+            ],
+            "title": "Aggregation",
+            "type": "string"
+          },
+          "group": {
+            "enum": [
+              "cpu",
+              "memory",
+              "fps",
+              "network",
+              "energy"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "metric_id": {
+            "title": "Metric Id",
+            "type": "string"
+          },
+          "normalization": {
+            "title": "Normalization",
+            "type": "string"
+          },
+          "order": {
+            "title": "Order",
+            "type": "integer"
+          },
+          "scope": {
+            "enum": [
+              "main_process",
+              "selected_process",
+              "app_uid",
+              "shared_uid",
+              "device"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "semantics_version": {
+            "default": 1,
+            "title": "Semantics Version",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "metric_id",
+          "group",
+          "label",
+          "unit",
+          "scope",
+          "source",
+          "normalization",
+          "aggregation",
+          "order"
+        ],
+        "title": "MetricDefinition",
+        "type": "object"
+      },
       "MetricGap": {
         "properties": {
           "end_ts": {
@@ -420,51 +1027,55 @@
         "title": "MetricGap",
         "type": "object"
       },
-      "SessionCreateRequest": {
+      "ProcessTarget": {
         "properties": {
-          "bundle_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Bundle Id"
+          "is_main": {
+            "default": true,
+            "title": "Is Main",
+            "type": "boolean"
           },
-          "device_udid": {
-            "title": "Device Udid",
+          "pid": {
+            "minimum": 0.0,
+            "title": "Pid",
+            "type": "integer"
+          },
+          "process_name": {
+            "title": "Process Name",
             "type": "string"
           },
-          "duration_sec": {
+          "starttime": {
             "anyOf": [
               {
-                "minimum": 0.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Duration Sec"
+            "title": "Starttime"
           },
-          "metrics": {
-            "items": {
-              "enum": [
-                "cpu",
-                "memory",
-                "battery",
-                "network",
-                "fps",
-                "energy"
-              ],
-              "type": "string"
-            },
-            "title": "Metrics",
-            "type": "array"
-          },
-          "session_name": {
+          "uid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uid"
+          }
+        },
+        "required": [
+          "pid",
+          "process_name"
+        ],
+        "title": "ProcessTarget",
+        "type": "object"
+      },
+      "ProviderStatus": {
+        "properties": {
+          "command": {
             "anyOf": [
               {
                 "type": "string"
@@ -473,20 +1084,53 @@
                 "type": "null"
               }
             ],
-            "title": "Session Name"
+            "title": "Command"
           },
-          "thresholds": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "title": "Thresholds",
-            "type": "object"
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "platform": {
+            "enum": [
+              "ios",
+              "android"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ready",
+              "missing_dependency",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "tunnel_running": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tunnel Running"
           }
         },
         "required": [
-          "device_udid"
+          "platform",
+          "state"
         ],
-        "title": "SessionCreateRequest",
+        "title": "ProviderStatus",
         "type": "object"
       },
       "SessionDetailResponse": {
@@ -497,6 +1141,13 @@
               "type": "object"
             },
             "title": "Alerts",
+            "type": "array"
+          },
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/MetricDefinition"
+            },
+            "title": "Definitions",
             "type": "array"
           },
           "live": {
@@ -510,6 +1161,18 @@
             },
             "title": "Logs",
             "type": "array"
+          },
+          "memory_breakdown": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Breakdown"
           },
           "metric_gaps": {
             "additionalProperties": {
@@ -593,7 +1256,7 @@
       },
       "SessionSummary": {
         "properties": {
-          "bundle_id": {
+          "app_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -602,11 +1265,33 @@
                 "type": "null"
               }
             ],
-            "title": "Bundle Id"
+            "title": "App Id"
           },
-          "device_udid": {
-            "title": "Device Udid",
+          "app_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Name"
+          },
+          "device_id": {
+            "title": "Device Id",
             "type": "string"
+          },
+          "device_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Name"
           },
           "duration_sec": {
             "anyOf": [
@@ -652,6 +1337,17 @@
             "title": "Metrics",
             "type": "array"
           },
+          "os_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Os Version"
+          },
           "pid": {
             "anyOf": [
               {
@@ -662,6 +1358,15 @@
               }
             ],
             "title": "Pid"
+          },
+          "platform": {
+            "default": "ios",
+            "enum": [
+              "ios",
+              "android"
+            ],
+            "title": "Platform",
+            "type": "string"
           },
           "report_html_path": {
             "anyOf": [
@@ -698,19 +1403,35 @@
             "title": "Status",
             "type": "string"
           },
+          "target": {
+            "additionalProperties": true,
+            "title": "Target",
+            "type": "object"
+          },
           "thresholds": {
             "additionalProperties": {
               "type": "number"
             },
             "title": "Thresholds",
             "type": "object"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           }
         },
         "required": [
           "id",
           "session_name",
-          "device_udid",
-          "bundle_id",
+          "device_id",
+          "app_id",
           "pid",
           "status",
           "metrics",
@@ -852,35 +1573,53 @@
     "/api/devices": {
       "get": {
         "operationId": "list_devices_api_devices_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/DeviceInfo"
-                  },
-                  "title": "Response List Devices Api Devices Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/DiscoveryResult"
                 }
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "List Devices"
       }
     },
-    "/api/devices/{udid}/apps": {
+    "/api/devices/{device_id}/apps": {
       "get": {
-        "operationId": "list_apps_api_devices__udid__apps_get",
+        "operationId": "list_apps_api_devices__device_id__apps_get",
         "parameters": [
           {
             "in": "path",
-            "name": "udid",
+            "name": "device_id",
             "required": true,
             "schema": {
-              "title": "Udid",
+              "title": "Device Id",
               "type": "string"
             }
           }
@@ -890,11 +1629,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/AppInfo"
-                  },
-                  "title": "Response List Apps Api Devices  Udid  Apps Get",
-                  "type": "array"
+                  "$ref": "#/components/schemas/AppListResponse"
                 }
               }
             },
@@ -912,6 +1647,150 @@
           }
         },
         "summary": "List Apps"
+      }
+    },
+    "/api/devices/{device_id}/apps/{app_id}/metadata": {
+      "get": {
+        "operationId": "app_metadata_api_devices__device_id__apps__app_id__metadata_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppMetadataResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "App Metadata"
+      }
+    },
+    "/api/devices/{device_id}/capabilities": {
+      "get": {
+        "operationId": "capabilities_api_devices__device_id__capabilities_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "title": "Device Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "process_pid",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Process Pid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capabilities"
       }
     },
     "/api/health": {
@@ -1010,7 +1889,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SessionCreateRequest"
+                "$ref": "#/components/schemas/CaptureRequest"
               }
             }
           },
@@ -1039,6 +1918,44 @@
           }
         },
         "summary": "Start Session"
+      }
+    },
+    "/api/sessions/preflight": {
+      "post": {
+        "operationId": "preflight_api_sessions_preflight_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapturePlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preflight"
       }
     },
     "/api/sessions/{session_id}": {

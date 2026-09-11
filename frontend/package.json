@@ -10,7 +10,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "generate:api": "PYTHONPATH=../src python3 ../scripts/export_openapi.py > src/api/openapi.json && openapi-typescript src/api/openapi.json -o src/api/schema.ts"
+    "generate:api": "PYTHONPATH=../src ../.venv/bin/python ../scripts/export_openapi.py > src/api/openapi.json && openapi-typescript src/api/openapi.json -o src/api/schema.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.0.0",

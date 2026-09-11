@@ -1,0 +1,465 @@
+"""One session, independent bounded samplers; unavailable values are state events."""
+
+from __future__ import annotations
+import asyncio
+import time
+import re
+from ..schemas import CollectionSample, CollectionStateEvent
+from ..adapters.adb import checked
+from .clock import CollectionClock
+from .android_proc import (
+    parse_process_stat,
+    parse_total_cpu_ticks,
+    cpu_usage_percent,
+    parse_rss_kib,
+    parse_pss_kib,
+    parse_memory_breakdown,
+)
+from .android_screen import ScreenFrameSource
+from .android_network import NETWORK_COMMANDS, parse_uid_totals, uid_rate_kibps
+
+
+class AndroidCollector:
+    def __init__(self, plan, adb, serial, *, resolve_target=None, validate_identity=None):
+        self.plan = plan
+        self.adb = adb
+        self.serial = serial
+        self.resolve_target = resolve_target
+        self.validate_identity = validate_identity
+        self.clock = CollectionClock()
+        self._queue = asyncio.Queue(maxsize=2048)
+        self._tasks = []
+        self._closing = asyncio.Event()
+        self._terminal = []
+        self._fatal = None
+        self._stop_task = None
+        self._stopped = False
+        self._started = False
+        self._epoch = 0
+        self._target = plan.target
+        self._ids = {d.metric_id for d in plan.definitions}
+        self._source_epochs = dict.fromkeys(self._ids, 0)
+        self._disabled_ids = set(plan.unavailable_metrics)
+        self._cpu_disabled = False
+        self._cpu_previous = None
+        self._network_previous = None
+        self._network_source = None
+        self._network_retry_at = 0.0
+        self._collecting = set()
+        self._target_lock = asyncio.Lock()
+        self._boot_id = None
+        self._screen_source = None
+        self._screen_task = None
+
+    async def _enqueue(self, event):
+        if self._stopped:
+            # Flush buffered screen windows independently of a full data queue.
+            self._terminal.append(event)
+        else:
+            await self._queue.put(event)
+
+    async def _state(self, ids, state, reason=None, **metadata):
+        if state not in {"unsupported", "stopped"}:
+            ids = set(ids) - self._disabled_ids
+        if not ids:
+            return
+        if state != "collecting":
+            self._collecting.difference_update(ids)
+        ts, elapsed, _ = self.clock.stamp()
+        by_epoch = {}
+        for metric_id in ids:
+            by_epoch.setdefault(self._source_epochs[metric_id], []).append(metric_id)
+        for epoch, metric_ids in by_epoch.items():
+            await self._enqueue(
+                CollectionStateEvent(
+                    metric_ids=metric_ids,
+                    ts=ts,
+                    elapsed_sec=elapsed,
+                    state=state,
+                    reason=reason,
+                    source_epoch=epoch,
+                    metadata=metadata,
+                )
+            )
+
+    def _advance_epoch(self, ids):
+        # Allocate a generation once, then assign it only to affected sources.
+        self._epoch += 1
+        for metric_id in ids:
+            self._source_epochs[metric_id] = self._epoch
+
+    async def _disable(self, ids, reason):
+        self._disabled_ids.update(ids)
+        await self._state(ids, "unsupported", reason)
+
+    async def _sample(self, id, value, at, window, **metadata):
+        if id not in self._ids or id in self._disabled_ids:
+            return
+        if id not in self._collecting:
+            await self._state([id], "collecting")
+            self._collecting.add(id)
+        ts, elapsed, seconds = self.clock.stamp(at, max(0, window))
+        await self._enqueue(
+            CollectionSample(
+                metric_id=id,
+                ts=ts,
+                elapsed_sec=elapsed,
+                window_sec=seconds,
+                value=value,
+                quality="valid",
+                source_epoch=self._source_epochs[id],
+                metadata=metadata,
+            )
+        )
+
+    async def _read(self, args, timeout=4, max_bytes=2_000_000):
+        return checked(await self.adb.shell(self.serial, args, timeout_sec=timeout, max_bytes=max_bytes))
+
+    async def _periodic(self, ids, interval, callback, *, emit_starting=True):
+        failures = 0
+        next_run = time.monotonic()
+        if emit_starting:
+            await self._state(ids, "starting")
+        while not self._stopped:
+            try:
+                await callback()
+                failures = 0
+            except asyncio.CancelledError:
+                raise
+            except (RuntimeError, OSError, ValueError, IndexError) as exc:
+                message = str(exc)
+                if "android_cpu_usage" in ids:
+                    self._cpu_previous = None
+                if any(x.startswith("android_uid_") for x in ids):
+                    self._network_previous = None
+                if "采集目标身份已改变" in message:
+                    await self._state(self._ids, "gap", message)
+                    self._fatal = self._fatal or exc
+                    self._closing.set()
+                    return
+                if any(
+                    s in message.lower()
+                    for s in (
+                        "device offline",
+                        "no devices",
+                        "device not found",
+                        "disconnected",
+                    )
+                ):
+                    await self._state(ids, "gap", "设备连接已断开，请检查 USB 连接")
+                    self._fatal = self._fatal or exc
+                    self._closing.set()
+                    return
+                if any(s in message.lower() for s in ("permission denied", "not permitted")):
+                    await self._disable(ids, "系统未允许读取这项数据，其他指标继续采集")
+                    return
+                if ids & {"android_cpu_usage", "android_rss_mib", "android_pss_mib"}:
+                    await self._refresh_target(ids)
+                failures += 1
+                reason = "暂时无法读取这项数据，正在重试"
+                if ids & {"android_cpu_usage", "android_rss_mib", "android_pss_mib"}:
+                    reason = "暂未找到应用进程，请在手机上打开目标应用"
+                await self._state(ids, "gap", reason, detail=message[:160])
+            delay = interval if failures == 0 else (1, 2, 5)[min(failures - 1, 2)]
+            next_run += delay
+            now = time.monotonic()
+            if next_run < now:
+                next_run = now + delay
+            await asyncio.sleep(max(0, next_run - now))
+
+    async def _refresh_target(self, ids):
+        ids = set(ids) - {"android_screen_fps"}
+        if self.resolve_target is None:
+            return
+        async with self._target_lock:
+            await self._state(ids, "waiting_target", "正在等待应用运行，请在手机上打开目标应用")
+            try:
+                replacement = await self.resolve_target()
+            except (RuntimeError, OSError, ValueError):
+                return
+            if replacement is None:
+                return
+            if (replacement.pid, replacement.starttime) != (
+                self._target.pid,
+                self._target.starttime,
+            ):
+                self._target = replacement
+                self._cpu_previous = None
+                app_ids = self._ids - {"android_screen_fps"}
+                self._advance_epoch(app_ids)
+                self._network_previous = None
+                await self._state(app_ids, "gap", "已找到应用进程，正在继续采集", pid=replacement.pid)
+
+    async def _process_ready(self, ids):
+        if not self._target.pid:
+            await self._refresh_target(ids)
+        return bool(self._target.pid)
+
+    async def _proc(self):
+        ids = self._ids & {"android_cpu_usage", "android_rss_mib"}
+        if not await self._process_ready(ids):
+            return
+        target = self._target
+        started = time.monotonic_ns()
+        try:
+            total = 0
+            if "android_cpu_usage" in ids and not self._cpu_disabled:
+                try:
+                    total = parse_total_cpu_ticks(await self._read(["cat", "/proc/stat"]))
+                except (RuntimeError, ValueError, OSError) as exc:
+                    self._cpu_previous = None
+                    self._cpu_disabled = any(word in str(exc).lower() for word in ("permission denied", "not permitted"))
+                    if self._cpu_disabled:
+                        self._disabled_ids.add("android_cpu_usage")
+                    await self._state(
+                        ["android_cpu_usage"], "unsupported" if self._cpu_disabled else "gap", "CPU 计数不可读，其他指标继续采集"
+                    )
+            before = parse_process_stat(await self._read(["cat", f"/proc/{target.pid}/stat"]))
+            status = await self._read(["cat", f"/proc/{target.pid}/status"])
+            after = parse_process_stat(await self._read(["cat", f"/proc/{target.pid}/stat"]))
+            uid = re.search(r"^Uid:\s*(\d+)", status, re.M)
+            if not uid or int(uid[1]) != target.uid:
+                raise ValueError("Process UID changed")
+            if before.starttime != after.starttime or (target.starttime is not None and before.starttime != target.starttime):
+                raise ValueError("Process identity changed")
+        except (RuntimeError, ValueError, IndexError):
+            self._cpu_previous = None
+            await self._state(ids, "waiting_target", "应用进程已退出，正在等待重新打开")
+            raise
+        ended = time.monotonic_ns()
+        at = (started + ended) // 2
+        meta = {
+            "pid": target.pid,
+            "starttime": after.starttime,
+            "command_duration_sec": (ended - started) / 1e9,
+        }
+        previous = self._cpu_previous
+        self._cpu_previous = (after, total, at) if total > 0 else None
+        if previous and total > 0 and "android_cpu_usage" in ids:
+            old, old_total, old_at = previous
+            value = (
+                cpu_usage_percent(after.process_ticks - old.process_ticks, total - old_total) if old.starttime == after.starttime else None
+            )
+            if value is None:
+                await self._state(ids, "gap", "invalid_cpu_window")
+            else:
+                await self._sample("android_cpu_usage", value, at, at - old_at, **meta)
+        rss = parse_rss_kib(status)
+        if rss is not None:
+            await self._sample("android_rss_mib", rss / 1024, at, ended - started, **meta)
+        elif "android_rss_mib" in ids:
+            await self._state(["android_rss_mib"], "gap", "暂未读取到应用内存数据")
+
+    async def _pss(self):
+        if not await self._process_ready({"android_pss_mib"}):
+            return
+        target = self._target
+        start = time.monotonic_ns()
+        before = parse_process_stat(await self._read(["cat", f"/proc/{target.pid}/stat"]))
+        text = await self._read(["dumpsys", "meminfo", "--local", "-s", str(target.pid)], timeout=4)
+        after = parse_process_stat(await self._read(["cat", f"/proc/{target.pid}/stat"]))
+        ended = time.monotonic_ns()
+        at = (start + ended) // 2
+        if before.starttime != after.starttime or (target.starttime is not None and before.starttime != target.starttime):
+            raise ValueError("Process identity changed")
+        value = parse_pss_kib(text)
+        if value is None:
+            await self._state(["android_pss_mib"], "gap", "系统未提供应用的 PSS 内存数据")
+            return
+        await self._sample(
+            "android_pss_mib",
+            value / 1024,
+            at,
+            ended - start,
+            breakdown_mib=parse_memory_breakdown(text),
+            pid=target.pid,
+            starttime=target.starttime,
+            command_duration_sec=(ended - start) / 1e9,
+        )
+
+    async def _network(self):
+        if time.monotonic() < self._network_retry_at:
+            return
+        if self.validate_identity:
+            await self.validate_identity()
+        boot = (await self._read(["cat", "/proc/sys/kernel/random/boot_id"])).strip()
+        if not boot:
+            raise RuntimeError("Unable to verify device boot identity")
+        if self._boot_id is not None and self._boot_id != boot:
+            self._network_previous = None
+            self._advance_epoch(self._ids)
+            await self._state(self._ids, "gap", "device_rebooted")
+        self._boot_id = boot
+        ids = self._ids & {
+            "android_uid_rx_kibps",
+            "android_uid_tx_kibps",
+            "android_uid_total_kibps",
+        }
+        definition_source = next(d.source for d in self.plan.definitions if d.metric_id in ids)
+        source = self._network_source or (definition_source if definition_source in NETWORK_COMMANDS else None)
+        start = time.monotonic_ns()
+        if source:
+            totals = parse_uid_totals(await self._read(NETWORK_COMMANDS[source]), self.plan.app.uid)
+        else:
+            totals = None
+            for candidate, command in NETWORK_COMMANDS.items():
+                try:
+                    totals = parse_uid_totals(await self._read(command), self.plan.app.uid)
+                except (RuntimeError, ValueError, OSError):
+                    continue
+                if totals is not None:
+                    source = candidate
+                    self._network_source = candidate
+                    break
+        ended = time.monotonic_ns()
+        at = (start + ended) // 2
+        if totals is None:
+            self._network_previous = None
+            self._network_source = None
+            self._network_retry_at = time.monotonic() + 5
+            await self._state(ids, "unsupported", "系统暂未提供当前应用的网络数据，将继续重试")
+            return
+        previous = self._network_previous
+        self._network_previous = (totals, at)
+        if previous is None:
+            return
+        elapsed = (at - previous[1]) / 1e9
+        rates = uid_rate_kibps(previous[0], totals, elapsed)
+        if rates is None or elapsed > max(10, self.plan.intervals_ms.get("network", 2000) / 1000 * 3):
+            await self._state(ids, "gap", "uid_counter_reset_or_stale")
+            return
+        for direction, value in zip(("rx", "tx", "total"), (*rates, sum(rates))):
+            await self._sample(
+                f"android_uid_{direction}_kibps",
+                value,
+                at,
+                at - previous[1],
+                uid=self.plan.app.uid,
+                user_id=self.plan.app.user_id,
+                source=source,
+                rx_bytes=totals[0],
+                tx_bytes=totals[1],
+                command_duration_sec=(ended - start) / 1e9,
+            )
+
+    async def _screen_fps(self):
+        metric_id = "android_screen_fps"
+        await self._state([metric_id], "starting", "正在准备屏幕帧率采集")
+        source = self._screen_source = ScreenFrameSource(self.adb, self.serial)
+        try:
+            async for sample in source.samples():
+                await self._sample(
+                    metric_id,
+                    sample.value,
+                    sample.at_monotonic_ns,
+                    sample.window_ns,
+                    end_boottime_ns=sample.end_boottime_ns,
+                    clock_alignment="device_boottime",
+                    clock_uncertainty_ms=sample.clock_uncertainty_ns / 1_000_000,
+                    delivery_delay_sec=max(0, time.monotonic_ns() - sample.at_monotonic_ns) / 1e9,
+                    tail_window=sample.window_ns < 1_000_000_000,
+                    window_revision=sample.revision,
+                )
+        except (RuntimeError, OSError, ValueError) as exc:
+            await self._disable([metric_id], str(exc))
+
+    async def events(self):
+        if self._started:
+            raise RuntimeError("Collector already started")
+        self._started = True
+        active_ids = self._ids - self.plan.unavailable_metrics.keys()
+        for metric_id, reason in self.plan.unavailable_metrics.items():
+            await self._state([metric_id], "unsupported", reason)
+        groups = [
+            (
+                active_ids & {"android_cpu_usage", "android_rss_mib"},
+                self.plan.intervals_ms.get("cpu", 1000) / 1000,
+                self._proc,
+            ),
+            (
+                active_ids & {"android_pss_mib"},
+                self.plan.intervals_ms.get("pss", 5000) / 1000,
+                self._pss,
+            ),
+            (
+                active_ids
+                & {
+                    "android_uid_rx_kibps",
+                    "android_uid_tx_kibps",
+                    "android_uid_total_kibps",
+                },
+                self.plan.intervals_ms.get("network", 2000) / 1000,
+                self._network,
+            ),
+        ]
+        # Preserve app/user identity checks even without the network sampler.
+        app_ids = active_ids - {"android_screen_fps"}
+        if self.validate_identity and app_ids:
+            groups.append((app_ids, 2.0, self.validate_identity))
+        self._tasks = [
+            asyncio.create_task(self._periodic(ids, interval, fn, emit_starting=fn != self.validate_identity))
+            for ids, interval, fn in groups
+            if ids
+        ]
+        if "android_screen_fps" in active_ids:
+            self._screen_task = asyncio.create_task(self._screen_fps())
+            self._tasks.append(self._screen_task)
+        for task in self._tasks:
+            task.add_done_callback(self._sampler_finished)
+        try:
+            while True:
+                if self._fatal is not None and not self._stopped:
+                    await self.stop()
+                if not self._queue.empty():
+                    yield self._queue.get_nowait()
+                    continue
+                if self._closing.is_set():
+                    for event in self._terminal:
+                        yield event
+                    if self._fatal is not None:
+                        raise self._fatal
+                    break
+                read = asyncio.create_task(self._queue.get())
+                close = asyncio.create_task(self._closing.wait())
+                try:
+                    await asyncio.wait([read, close], return_when=asyncio.FIRST_COMPLETED)
+                    if read.done():
+                        yield read.result()
+                finally:
+                    for task in (read, close):
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(read, close, return_exceptions=True)
+        finally:
+            await self.stop()
+
+    def _sampler_finished(self, task):
+        if not task.cancelled() and task.exception() is not None:
+            self._fatal = self._fatal or task.exception()
+            self._closing.set()
+
+    async def stop(self):
+        if self._stop_task is None:
+            self._stop_task = asyncio.create_task(self._shutdown())
+        await asyncio.shield(self._stop_task)
+
+    async def _shutdown(self):
+        self._stopped = True
+        # Stop application samplers first; let Perfetto flush already-presented
+        # screen frames before its reader is cancelled.
+        for task in self._tasks:
+            if task is not self._screen_task:
+                task.cancel()
+        if self._screen_source is not None:
+            try:
+                await asyncio.wait_for(self._screen_source.stop(), 3.5)
+                if self._screen_task is not None:
+                    await asyncio.wait_for(asyncio.shield(self._screen_task), 0.5)
+            except (TimeoutError, RuntimeError, OSError):
+                pass
+        for task in self._tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+        await self._state(self._ids, "stopped")
+        self._closing.set()

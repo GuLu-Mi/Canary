@@ -42,7 +42,7 @@ test("local sessions can be captured, stopped, reported, compared, and deleted",
     await expect(
       page.getByRole("button", { name: /Mock iPhone/ }),
     ).toBeVisible();
-    await page.getByRole("button", { name: /仅采集设备级指标/ }).click();
+    await page.getByRole("button", { name: /请选择应用/ }).click();
     await page.getByRole("option", { name: /Demo Shop/ }).click();
 
     for (const name of names) {
@@ -178,17 +178,6 @@ test("archived charts zoom independently and retain actual endpoints across layo
       });
     }
   }
-  detail.metrics.battery_temp_c = [];
-  detail.metric_states = {
-    battery_temp_c: {
-      state: "unavailable",
-      stream_name: "battery",
-      first_sample_ts: null,
-      last_sample_ts: null,
-      last_event_ts: "2026-05-19 12:00:10",
-      message: "当前设备未提供实时电池温度，无法采集此指标。",
-    },
-  };
   await page.route("**/api/sessions/session-1", (route) =>
     route.fulfill({ json: detail }),
   );
@@ -205,7 +194,7 @@ test("archived charts zoom independently and retain actual endpoints across layo
     includeHidden: true,
   });
   const memoryReset = page.getByRole("button", {
-    name: "还原物理内存缩放",
+    name: "还原内存占用缩放",
     includeHidden: true,
   });
   await expect(cpu.locator("svg")).toBeVisible();
@@ -228,21 +217,26 @@ test("archived charts zoom independently and retain actual endpoints across layo
   expect(await memory.locator("svg").textContent()).toBe(memoryBefore);
   await expect(cpu).not.toContainText("3分10秒");
   await page
-    .getByRole("button", { name: "聚焦CPU 使用率", exact: true })
+    .getByRole("button", { name: "聚焦CPU 使用率（主进程）", exact: true })
     .click();
   await page.getByRole("combobox", { name: "图表视图" }).selectOption("");
   await expect(cpuReset).toBeEnabled();
   await expect(memoryReset).toBeDisabled();
-  await page.getByRole("button", { name: /扩展指标/ }).click();
-  await expect(page.locator(".metric-track")).toHaveCount(7);
-  await page
-    .getByRole("combobox", { name: "图表视图" })
-    .selectOption("battery_temp_c");
-  await expect(
-    page.getByText("当前设备未提供实时电池温度，无法采集此指标。"),
-  ).toBeVisible();
-  await expect(page.locator(".metric-echart")).toHaveCount(0);
-  await page.getByRole("combobox", { name: "图表视图" }).selectOption("");
+  await expect(page.locator(".metric-track")).toHaveCount(6);
+  expect(
+    await page
+      .locator(".metric-track")
+      .evaluateAll((tracks) =>
+        tracks.map((track) => track.getAttribute("data-metric")),
+      ),
+  ).toEqual([
+    "cpu_usage",
+    "phys_footprint_mb",
+    "resident_size_mb",
+    "app_fps",
+    "app_network_kbps",
+    "app_energy_impact",
+  ]);
   await cpuReset.click();
   await expect(cpu).toContainText("3分10秒");
   await expect(page.getByRole("slider", { name: "时间位置" })).toHaveCount(0);
@@ -305,19 +299,19 @@ test("missing tunnel instructions can be copied and remain until a successful re
     }),
   );
   await page.route("**/api/devices/test-device/apps", (route) =>
-    route.fulfill({ json: [] }),
+    route.fulfill({ json: {apps:[{app_id:"com.test",name:"Test App"}],user_id:null} }),
   );
-  await page.route("**/api/devices", (route) =>
+  await page.route("**/api/devices?*", (route) =>
     route.fulfill({
-      json: [
+      json: {devices:[
         {
-          udid: "test-device",
+          platform:"ios",state:"ready",device_id: "test-device",
           name: "Test iPhone",
-          product_type: "iPhone",
-          product_version: "17.5",
+          model: "iPhone",
+          os_version: "17.5",
           connection_type: "USB",
         },
-      ],
+      ],providers:[]},
     }),
   );
   await page.goto("/");
@@ -341,10 +335,57 @@ test("missing tunnel instructions can be copied and remain until a successful re
     path: testInfo.outputPath("tunnel-instructions.png"),
     fullPage: true,
   });
+  await page.getByRole("button",{name:"请选择应用"}).click();
+  await page.getByRole("option",{name:/Test App/}).click();
   running = true;
   await page.getByRole("button", { name: "重新检查连接", exact: true }).click();
   await expect(page.getByText(command)).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "开始采集", exact: true }),
   ).toBeEnabled();
+});
+
+test('Android mock capture starts with immediately selectable metrics and preserves source definitions', async ({page,request},testInfo) => {
+ test.setTimeout(45_000);
+ const preparationRequests: string[]=[];
+ page.on('request', request=>{if(/\/capabilities|\/preflight/.test(new URL(request.url()).pathname)) preparationRequests.push(request.url());});
+ await page.goto('/');
+ await page.locator('#device-trigger').click();
+ await page.getByRole('option',{name:/Android|Galaxy/}).click();
+ await page.getByRole('button',{name:'请选择应用'}).click();
+ await page.getByRole('option',{name:/Canary Demo/}).click();
+ await expect(page.getByRole('checkbox',{name:'CPU',exact:true})).toBeChecked();
+ await expect(page.getByRole('checkbox',{name:'内存',exact:true})).toBeChecked();
+ await expect(page.getByRole('checkbox',{name:'屏幕帧率',exact:true})).toBeChecked();
+ await expect(page.getByRole('checkbox',{name:'网络',exact:true})).toBeChecked();
+ await expect(page.getByRole('checkbox',{name:'耗电',exact:true})).toHaveCount(0);
+ await expect(page.getByText(/实验采集|采集进程|帧率来源|渲染图层|显示名称覆盖/)).toHaveCount(0);
+ await expect(page.getByText(/remote tunneld/)).toHaveCount(0);
+ await page.screenshot({path:testInfo.outputPath('android-setup.png'),fullPage:true});
+ const created=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/sessions' && response.request().method()==='POST');
+ await page.getByRole('button',{name:'开始采集'}).click();
+ const response=await created;
+ expect(response.ok()).toBeTruthy();
+ expect(preparationRequests).toEqual([]);
+ const session=await response.json();
+ try {
+  await expect(page.locator('[data-metric="android_cpu_usage"]')).toBeVisible();
+  await expect(page.locator('[data-metric="android_screen_fps"] .track-label')).toContainText('屏幕帧率');
+  await expect(page.locator('[data-metric="android_screen_fps"]')).toContainText('设备屏幕');
+  await expect(page.locator('[data-metric="android_surface_fps"], [data-metric="android_hwui_fps"]')).toHaveCount(0);
+  await expect.poll(async()=>((await (await request.get(`/api/sessions/${session.id}`)).json()).metrics.android_cpu_usage ?? []).length).toBeGreaterThan(2);
+  await expect(page.locator('[data-metric="android_uid_rx_kibps"]')).toHaveCount(0);
+  await expect(page.locator('[data-metric="android_uid_total_kibps"]')).toContainText('下载');
+  await page.getByRole('button',{name:'停止采集',exact:true}).click();
+  await expect.poll(async()=>(await (await request.get(`/api/sessions/${session.id}`)).json()).session.status).toBe('finished');
+  await expect(page.getByRole('link',{name:'返回会话档案'})).toBeVisible();
+  await page.screenshot({path:testInfo.outputPath('android-detail.png'),fullPage:true});
+  await expect(page.locator('.initial-target')).not.toHaveAttribute('open');
+  await page.getByText('初始采集目标',{exact:true}).click();
+  await expect(page.locator('.initial-target')).toContainText('com.example.canary');
+  await page.screenshot({path:testInfo.outputPath('android-initial-target.png'),fullPage:true});
+ } finally {
+  await request.post(`/api/sessions/${session.id}/stop`);
+  await request.delete(`/api/sessions/${session.id}`);
+ }
 });

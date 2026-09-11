@@ -1,36 +1,68 @@
 import { describe, expect, it } from "vitest";
-import { buildChartSpecs, buildGapAwareLineData, buildMetricChartOption, buildRenderChartData, pickLabelStep } from "./chart";
+import {
+  buildChartSpecs,
+  buildGapAwareLineData,
+  buildMetricChartOption,
+  buildRenderChartData,
+  pickLabelStep,
+} from "./chart";
 import { sessionDetailFixture } from "../test/fixtures";
 
 describe("chart logic", () => {
+  it("places missing readings at their monotonic elapsed time", () => {
+    const points = [
+      { ts: "2026-05-19 12:00:02", elapsed_sec: 2, window_sec: 1, value: 10 },
+      { ts: "2026-05-19 12:01:20", elapsed_sec: 3, window_sec: 1, value: null },
+      { ts: "2026-05-19 12:01:21", elapsed_sec: 4, window_sec: 1, value: 20 },
+    ];
+    expect(buildGapAwareLineData(points, [], sessionDetailFixture)).toEqual([[2, 10], [3, null], [4, 20]]);
+  });
   it("orders metrics by selected session metrics", () => {
     const specs = buildChartSpecs(sessionDetailFixture);
     expect(specs.map((item) => item.metricName)).toEqual([
       "cpu_usage",
       "phys_footprint_mb",
       "resident_size_mb",
-      "app_network_kbps",
       "app_fps",
+      "app_network_kbps",
       "app_energy_impact",
-      "battery_temp_c",
     ]);
   });
 
-  it("hides low-level battery and virtual memory metrics", () => {
+  it.each([
+    ["energy", ["app_energy_impact"]],
+  ])(
+    "only builds the selected %s charts while waiting for data",
+    (metric, names) => {
+      const specs = buildChartSpecs({
+        ...sessionDetailFixture,
+        session: { ...sessionDetailFixture.session, metrics: [metric] },
+        definitions: sessionDetailFixture.definitions?.filter(definition => definition.group === metric),
+        metrics: {},
+      });
+      expect(specs.map((spec) => spec.metricName)).toEqual(names);
+    },
+  );
+
+  it("only builds metrics defined by this session", () => {
     const specs = buildChartSpecs({
       ...sessionDetailFixture,
       metrics: {
         ...sessionDetailFixture.metrics,
-        battery_level: [{ ts: "2026-05-19 12:00:00", value: 80, unit: "%", payload: {} }],
-        virtual_size_mb: [{ ts: "2026-05-19 12:00:00", value: 1024, unit: "MB", payload: {} }],
+        undefined_test_metric: [
+          { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 1024, unit: "MB", payload: {} },
+        ],
       },
     });
-    expect(specs.some((item) => item.metricName === "battery_level")).toBe(false);
-    expect(specs.some((item) => item.metricName === "virtual_size_mb")).toBe(false);
+    expect(specs.some((item) => item.metricName === "undefined_test_metric")).toBe(
+      false,
+    );
   });
 
   it("pads network chart to zero at the end", () => {
-    const spec = buildChartSpecs(sessionDetailFixture).find((item) => item.metricName === "app_network_kbps");
+    const spec = buildChartSpecs(sessionDetailFixture).find(
+      (item) => item.metricName === "app_network_kbps",
+    );
     const chart = buildRenderChartData(sessionDetailFixture, spec!);
     expect(chart.hasData).toBe(true);
     expect(chart.summaryText).toContain("Min");
@@ -44,7 +76,14 @@ describe("chart logic", () => {
       metricName: "cpu_usage",
       title: "CPU 使用率",
       unit: "%",
-      points: [{ ts: "2026-05-19 12:00:00", value: undefined as unknown as number, unit: "%", payload: {} }],
+      points: [
+        {
+          ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1,
+          value: undefined as unknown as number,
+          unit: "%",
+          payload: {},
+        },
+      ],
     });
     expect(chart.hasData).toBe(false);
     expect(chart.emptyText).toBe("等待数据");
@@ -61,12 +100,14 @@ describe("chart logic", () => {
       metrics: {
         ...sessionDetailFixture.metrics,
         cpu_usage: [
-          { ts: "2026-05-19 12:01:00", value: 15, unit: "%", payload: {} },
-          { ts: "2026-05-19 12:02:00", value: 25, unit: "%", payload: {} },
+          { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 15, unit: "%", payload: {} },
+          { ts: "2026-05-19 12:02:00", elapsed_sec: 120, window_sec: 1, value: 25, unit: "%", payload: {} },
         ],
       },
     };
-    const spec = buildChartSpecs(detail).find((item) => item.metricName === "cpu_usage");
+    const spec = buildChartSpecs(detail).find(
+      (item) => item.metricName === "cpu_usage",
+    );
     const chart = buildRenderChartData(detail, spec!);
 
     expect(chart.hasData).toBe(true);
@@ -75,8 +116,8 @@ describe("chart logic", () => {
 
   it("breaks line data across lifecycle gaps while keeping measured zero samples", () => {
     const points = [
-      { ts: "2026-05-19 12:00:00", value: 0, unit: "%", payload: {} },
-      { ts: "2026-05-19 12:01:00", value: 25, unit: "%", payload: {} },
+      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 0, unit: "%", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 25, unit: "%", payload: {} },
     ];
 
     expect(
@@ -116,13 +157,17 @@ describe("chart logic", () => {
         ],
       },
     };
-    const spec = buildChartSpecs(detail).find((item) => item.metricName === "cpu_usage");
+    const spec = buildChartSpecs(detail).find(
+      (item) => item.metricName === "cpu_usage",
+    );
     const option = buildMetricChartOption(detail, spec!) as {
       dataZoom: Array<Record<string, unknown>>;
       series: Array<Record<string, unknown>>;
     };
 
-    expect(option.dataZoom).toEqual(expect.arrayContaining([expect.objectContaining({ type: "inside" })]));
+    expect(option.dataZoom).toEqual(
+      expect.arrayContaining([expect.objectContaining({ type: "inside" })]),
+    );
     // dataZoom 必须设 minValueSpan: 1，限制最小可视窗口为 1 秒，禁止放大到亚秒级
     for (const dz of option.dataZoom) {
       expect(dz.minValueSpan).toBe(1);
@@ -132,7 +177,12 @@ describe("chart logic", () => {
       connectNulls: false,
       sampling: "lttb",
     });
-    expect(option.series[0].data).toEqual(expect.arrayContaining([[20, null], [40, null]]));
+    expect(option.series[0].data).toEqual(
+      expect.arrayContaining([
+        [20, null],
+        [40, null],
+      ]),
+    );
     expect(option.series[0].markArea).toMatchObject({
       data: [[{ xAxis: 20 }, { xAxis: 40 }]],
     });

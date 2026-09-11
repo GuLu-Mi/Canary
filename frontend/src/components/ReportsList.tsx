@@ -1,5 +1,5 @@
 import type { SessionSummary } from "../api/types";
-import { formatDuration, parseTimestamp } from "../lib/format";
+import { formatDuration, parseTimestamp, formatTimestamp } from "../lib/format";
 import { statusLabel } from "../lib/status";
 
 export function ReportsList({
@@ -30,11 +30,7 @@ export function ReportsList({
       const date =
         timestamp === null
           ? "日期未知"
-          : new Date(timestamp).toLocaleDateString("zh-CN", {
-              month: "2-digit",
-              day: "2-digit",
-              year: "numeric",
-            });
+          : formatTimestamp(session.started_at, "date");
       groups.set(date, [...(groups.get(date) ?? []), session]);
     });
   return (
@@ -60,13 +56,12 @@ export function ReportsList({
                     <div className="session-meta">
                       {started !== null ? (
                         <span>
-                          {new Date(started).toLocaleTimeString("zh-CN", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          {formatTimestamp(session.started_at, "time")}
                         </span>
                       ) : null}
-                      <span>{session.bundle_id || "设备级采集"}</span>
+                      <span>
+                        {session.app_name || session.app_id || "设备级采集"}
+                      </span>
                       <span>{duration}</span>
                       <span>{session.sample_count ?? 0} 个采样点</span>
                       <span
@@ -75,7 +70,9 @@ export function ReportsList({
                         {statusLabel(session.status)}
                       </span>
                     </div>
-                    <p className="session-device mono">{session.device_udid}</p>
+                    <p className="session-device">
+                      {session.device_name || session.device_id} · {session.platform === "android" ? "Android" : "iOS"} {session.os_version}
+                    </p>
                   </div>
                   <div className="report-entry-actions">
                     <a className="report-view-link" href={href}>

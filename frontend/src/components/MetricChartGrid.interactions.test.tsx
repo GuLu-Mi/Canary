@@ -31,7 +31,7 @@ vi.mock("./EChart", () => ({
 afterEach(cleanup);
 
 describe("track interactions", () => {
-  it("keeps each metric zoom across focus, expansion, and individual reset", () => {
+  it("keeps each metric zoom across focus, overview, and individual reset", () => {
     const { container } = render(
       <ThemeProvider>
         <MetricChartGrid detail={sessionDetailFixture} />
@@ -43,13 +43,12 @@ describe("track interactions", () => {
     expect(chart("cpu_usage")).toHaveAttribute("data-range", "30-60");
     expect(chart("phys_footprint_mb")).toHaveAttribute("data-range", "0-100");
     fireEvent.click(chart("phys_footprint_mb"));
-    fireEvent.click(screen.getByRole("button", { name: "聚焦CPU 使用率" }));
+    fireEvent.click(screen.getByRole("button", { name: "聚焦CPU 使用率（主进程）" }));
     expect(container.querySelectorAll(".test-chart")).toHaveLength(1);
     fireEvent.change(screen.getByRole("combobox", { name: "图表视图" }), {
       target: { value: "" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "扩展指标 · 3 +" }));
-    expect(container.querySelectorAll(".test-chart")).toHaveLength(7);
+    expect(container.querySelectorAll(".test-chart")).toHaveLength(6);
     expect(chart("cpu_usage")).toHaveAttribute("data-range", "30-60");
     expect(chart("phys_footprint_mb")).toHaveAttribute("data-range", "30-60");
     expect(chart("resident_size_mb")).toHaveAttribute("data-range", "0-100");
@@ -72,7 +71,7 @@ describe("track interactions", () => {
       "resident_size_mb",
     );
     fireEvent.change(selector, { target: { value: "" } });
-    expect(container.querySelectorAll(".metric-track")).toHaveLength(4);
+    expect(container.querySelectorAll(".metric-track")).toHaveLength(6);
   });
   it("inspects one chart with the keyboard without moving another chart reading", () => {
     render(
@@ -80,12 +79,12 @@ describe("track interactions", () => {
         <MetricChartGrid detail={sessionDetailFixture} />
       </ThemeProvider>,
     );
-    const cpu = screen.getByRole("button", { name: "聚焦CPU 使用率" });
+    const cpu = screen.getByRole("button", { name: "聚焦CPU 使用率（主进程）" });
     expect(cpu).toHaveAccessibleDescription(/40.0.*平均 25.00 · 峰值 40.00/);
-    const memory = screen.getByRole("button", { name: "聚焦物理内存" });
+    const memory = screen.getByRole("button", { name: "聚焦内存占用（Footprint · 主进程）" });
     const memoryId = memory.getAttribute("aria-describedby")!;
     const originalMemory = document.getElementById(memoryId)?.textContent;
-    const cpuChart = screen.getByRole("button", { name: /CPU 使用率图表/ });
+    const cpuChart = screen.getByRole("button", { name: /CPU 使用率（主进程）图表/ });
     fireEvent.keyDown(cpuChart, { key: "Home" });
     expect(cpu).toHaveAccessibleDescription(/10.0.*采样于 0.0秒/);
     expect(document.getElementById(memoryId)?.textContent).toBe(originalMemory);

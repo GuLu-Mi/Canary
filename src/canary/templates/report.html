@@ -44,14 +44,19 @@
       .performance-head h2 { font-size: 17px; font-weight: 500; }
       .performance-head p, .performance-foot { font-size: 13px; color: var(--cs-plot-text); }
       .track { --metric-color: var(--cs-accent); display: grid; grid-template-columns: 208px minmax(0, 1fr); border-bottom: 1px solid var(--cs-grid); break-inside: avoid; }
-      .track[data-metric="cpu_usage"] { --metric-color: var(--cs-cpu); }
-      .track[data-metric="phys_footprint_mb"], .track[data-metric="resident_size_mb"] { --metric-color: var(--cs-memory); }
-      .track[data-metric="app_fps"], .track[data-metric="app_energy_impact"] { --metric-color: var(--cs-fps); }
-      .track[data-metric="app_network_kbps"], .track[data-metric="battery_temp_c"] { --metric-color: var(--cs-network); }
+      .track[data-metric="cpu_usage"], .track[data-metric="android_cpu_usage"] { --metric-color: var(--cs-cpu); }
+      .track[data-metric="android_rss_mib"], .track[data-metric="android_pss_mib"], .track[data-metric="phys_footprint_mb"], .track[data-metric="resident_size_mb"] { --metric-color: var(--cs-memory); }
+      .track[data-metric="android_surface_fps"], .track[data-metric="android_hwui_fps"], .track[data-metric="app_fps"], .track[data-metric="app_energy_impact"] { --metric-color: var(--cs-fps); }
+      .track[data-metric="app_network_kbps"], .track[data-metric="android_uid_total_kibps"] { --metric-color: var(--cs-network); }
       .track-readout { min-width: 0; padding: 23px 22px; border-right: 1px solid var(--cs-grid); }
       .track-readout h3 { font-size: 14px; font-weight: 500; }
       .track-readout h3::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--metric-color); }
       .metric { font-size: 30px; font-weight: 500; letter-spacing: -.8px; line-height: 1.3; margin-top: 10px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+      .metric-unit { display: inline-block; font-size: .6em; letter-spacing: 0; white-space: nowrap; margin-left: 3px; }
+      .metric-provenance { font-size: 13px; color: var(--cs-plot-text); margin-top: 8px; overflow-wrap: anywhere; }
+      .memory-detail { padding: 18px 22px; border-top: 1px solid var(--cs-grid); }
+      .memory-detail table { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 12px; }
+      .memory-detail th, .memory-detail td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--cs-grid); }
       .headline-caption { color: var(--cs-plot-text); font-size: 13px; margin-top: 3px; }
       .track-stats { margin-top: 18px; font-size: 13px; font-variant-numeric: tabular-nums; }
       .track-stats div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
@@ -105,13 +110,15 @@
         .metadata { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
         .performance { border-radius: 0; }
         .track { grid-template-columns: 175px minmax(0, 1fr); }
+        .metric { font-size: 26px; overflow-wrap: normal; }
         .track-readout { padding: 16px; border-right: 1px solid var(--cs-grid); }
         .track-stats { display: block; margin-top: 12px; }
         .track-plot { padding: 12px 12px 6px; }
         .report-echart { display: none; }
         .report-print-chart { display: block; width: 100%; }
         .report-print-chart svg { display: block; width: 100%; height: auto; }
-        .event-section h3, .events > summary { break-after: avoid; }
+        .memory-detail { break-inside: avoid; }
+        .memory-detail > summary, .event-section h3, .events > summary { break-after: avoid; }
         .event-row { break-inside: avoid; }
         .events { border-bottom: 0; }
       }
@@ -142,11 +149,12 @@
           <span class="status" data-status="{{ session.status }}">{{ status_label }}</span>
         </div>
         <dl class="metadata">
-          <div><dt>设备</dt><dd>{{ session.device_udid }}</dd></div>
-          <div><dt>应用</dt><dd>{{ session.bundle_id or "-" }}</dd></div>
+          <div><dt>设备</dt><dd>{{ session.device_name or session.device_id }} · {{ "Android" if session.platform == "android" else "iOS" }} {{ session.os_version or "" }}</dd></div>
+          <div><dt>应用</dt><dd>{{ session.app_name or session.app_id or "设备级采集" }}</dd></div>
           <div><dt>开始时间</dt><dd>{{ session.started_at or "-" }}</dd></div>
           <div><dt>结束时间</dt><dd>{{ session.ended_at or "-" }}</dd></div>
         </dl>
+        {% if session.target %}<p class="metric-provenance">采集目标：{{ session.target.process_name }} · PID {{ session.target.pid }}{% if session.target.app_version %} · 应用版本 {{ session.target.app_version }}{% endif %}</p>{% if session.target.layer_id %}<p class="metric-provenance">初始内容图层：{{ session.target.layer_id }}</p>{% endif %}{% endif %}
         {% if session.error_message %}<p class="failure">{{ session.error_message }}</p>{% endif %}
       </section>
 
@@ -160,12 +168,17 @@
             <section class="track" data-metric="{{ item.metric_name }}" aria-labelledby="metric-heading-{{ loop.index0 }}">
               <div class="track-readout">
                 <h3 id="metric-heading-{{ loop.index0 }}">{{ item.label }}</h3>
-                <div class="metric">{{ item.headline_value }}</div>
+                <div class="metric"><span>{{ item.headline_number }}</span><span class="metric-unit">{{ item.unit }}</span></div>
                 <p class="headline-caption">{{ item.headline_caption }}</p>
+                {% if item.context %}<p class="metric-provenance">{{ item.context }}</p>
+                {% elif item.scope_label %}<p class="metric-provenance">{{ item.scope_label }} · {{ item.source_label }}</p>{% endif %}
+                {% if item.source_note %}<p class="metric-provenance">{{ item.source_note }}</p>{% endif %}
                 <dl class="track-stats">
                   <div><dt>峰值</dt><dd>{{ item.max_text }}</dd></div>
                   <div><dt>最低</dt><dd>{{ item.min_text }}</dd></div>
                   <div><dt>采样点</dt><dd>{{ item.stats.count }}</dd></div>
+                  {% if item.stats.valid_duration_sec is defined %}<div><dt>有效覆盖</dt><dd>{{ "%.1f" | format(item.stats.valid_duration_sec) }}秒</dd></div>{% endif %}
+                  {% for direction in item.network_directions %}<div><dt>{{ direction.label }}</dt><dd>{{ direction.text }}</dd></div>{% endfor %}
                 </dl>
               </div>
               <div class="track-plot">
@@ -173,17 +186,20 @@
                   <div class="report-echart" id="report-chart-{{ loop.index0 }}" role="img" aria-label="{{ item.label }}；{{ item.headline_caption }} {{ item.headline_value }}；{{ item.chart.summary_text }}"></div>
                   <script type="application/json" class="report-chart-payload" data-target="report-chart-{{ loop.index0 }}" data-metric="{{ item.metric_name }}">{{ item.chart_payload | tojson }}</script>
                 {% else %}
-                  <div class="empty-chart">{% if item.chart_payload.state and item.chart_payload.state.state in ["unavailable", "failed"] %}{{ item.chart_payload.state.message or "设备未提供此指标的数据" }}{% else %}本次采集没有可用数据{% endif %}</div>
+                  <div class="empty-chart">{% if item.chart_payload.state and item.chart_payload.state.state == "failed" %}{{ item.chart_payload.state.message or "此指标采集失败" }}{% else %}本次采集没有可用数据{% endif %}</div>
                 {% endif %}
               </div>
             </section>
           {% endfor %}
-          <div class="performance-foot"><span>滚轮翻页 · Option / Alt + 滚轮缩放 · 每项指标独立调整</span><span>阴影表示采样缺口 · 耗电单位为分</span></div>
+          {% if memory_breakdown %}
+          <details class="memory-detail"><summary>最近一次内存构成 · {{ memory_breakdown_ts }}</summary><table><thead><tr><th>分类</th><th>PSS</th><th>RSS</th></tr></thead><tbody>{% for item in memory_breakdown %}<tr><td>{{ item.label }}</td><td>{{ item.pss }}</td><td>{{ item.rss }}</td></tr>{% endfor %}</tbody></table><p class="muted">最近一次采样快照；空项表示系统没有提供该分类。</p></details>
+          {% endif %}
+          <div class="performance-foot"><span>滚轮翻页 · Option / Alt + 滚轮缩放 · 每项指标独立调整</span><span>阴影表示采样缺口{% if session.platform == "ios" %} · 耗电单位为分{% endif %}</span></div>
         {% else %}
           <div class="empty-report">
             <strong>暂无可展示的指标采样</strong>
             <p class="muted">
-               这次会话没有写入任何数值型采样。若已勾选 CPU、内存、网络、屏幕帧率或耗电，请优先查看下面的诊断信息和最近日志。
+               这次会话没有写入任何数值型采样。若已勾选 CPU、内存、网络、帧率或耗电，请优先查看下面的诊断信息和最近日志。
             </p>
             <p class="muted">已选采集项：{{ (session.metrics or []) | join(" / ") or "-" }}</p>
           </div>
@@ -214,7 +230,7 @@
         <section class="event-section">
           <h3>最近日志{% if logs | length > 80 %} · 显示最近 80 条{% endif %}</h3>
           {% if logs %}
-            {% for log in logs[-80:] %}
+            {% for log in logs[-80:] | reverse %}
               <div class="event-row" data-level="{{ log.level }}"><time>{{ log.ts }}</time><span class="event-source">{{ log.source }} / {{ log.level }}</span><span class="log-message">{{ log.message }}</span></div>
             {% endfor %}
           {% else %}
@@ -250,10 +266,10 @@
         } catch {}
 
         function metricColor(metricName, palette) {
-          if (metricName === "cpu_usage") return palette.cpu;
-          if (["phys_footprint_mb", "resident_size_mb"].includes(metricName)) return palette.memory;
-          if (["app_fps", "app_energy_impact"].includes(metricName)) return palette.fps;
-          if (["app_network_kbps", "battery_temp_c"].includes(metricName)) return palette.network;
+          if (["cpu_usage", "android_cpu_usage"].includes(metricName)) return palette.cpu;
+          if (["phys_footprint_mb", "resident_size_mb", "android_rss_mib", "android_pss_mib"].includes(metricName)) return palette.memory;
+          if (["app_fps", "app_energy_impact", "android_surface_fps", "android_hwui_fps"].includes(metricName)) return palette.fps;
+          if (["app_network_kbps", "android_uid_total_kibps"].includes(metricName)) return palette.network;
           return palette.accent;
         }
 
@@ -318,7 +334,7 @@
           }
           let maxElapsed = 0;
           (payload.points || []).forEach((point) => {
-            const sec = elapsedSeconds(point.ts, payload);
+            const sec = point.elapsed_sec ?? elapsedSeconds(point.ts, payload);
             if (sec !== null && sec > maxElapsed) maxElapsed = sec;
           });
           if (maxElapsed > 0) return maxElapsed;
@@ -379,7 +395,9 @@
           (payload.points || []).forEach((point, index) => {
             const value = point.value === null || point.value === undefined ? null : Number(point.value);
             if (value !== null && !Number.isFinite(value)) return;
-            const timeSec = elapsedSeconds(point.ts, payload);
+            const timeSec = point.elapsed_sec ?? elapsedSeconds(point.ts, payload);
+            const previous = payload.points[index - 1];
+            if (previous && previous.source_epoch !== undefined && point.source_epoch !== undefined && previous.source_epoch !== point.source_epoch) data.push({order: 0, timeSec, value: null});
             data.push({ order: 1, timeSec: timeSec === null ? index / fallbackDuration : timeSec, value });
           });
           (payload.gaps || []).forEach((gap) => {
@@ -405,7 +423,18 @@
           return {
             animation: false,
             grid: { top: 20, right: 20, bottom: 60, left: 54 },
-            tooltip: { trigger: "axis", confine: true, axisPointer: { type: "cross" } },
+            tooltip: { trigger: "axis", confine: true, axisPointer: { type: "cross" }, formatter: (params) => {
+              const row = Array.isArray(params) ? params[0] : params;
+              if (!row || !Array.isArray(row.value)) return "";
+              const [timeSec, value] = row.value;
+              const format = (n) => n === null || n === undefined || !Number.isFinite(Number(n)) ? "—" : Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+              let text = `${durationLabel(timeSec)}<br>${format(value)} ${payload.unit}`;
+              for (const [key, label] of [["rx", "接收"], ["tx", "发送"]]) {
+                const point = (payload.directions?.[key] || []).find((point) => Math.abs((point.elapsed_sec ?? elapsedSeconds(point.ts, payload)) - timeSec) < .001);
+                if (point) text += `<br>${label} ${format(point.value)} ${payload.unit}`;
+              }
+              return text;
+            } },
             xAxis: {
               type: "value",
               min: 0,
@@ -522,15 +551,19 @@
         window.addEventListener("resize", resizeCharts);
         const events = document.getElementById("report-events");
         let eventsWereOpen = events.open;
+        const memoryDetails = document.querySelector(".memory-detail");
+        let memoryWasOpen = false;
         window.addEventListener("beforeprint", () => {
           if (printing) return;
           printing = true;
           eventsWereOpen = events.open;
           events.open = true;
+          if (memoryDetails) { memoryWasOpen = memoryDetails.open; memoryDetails.open = true; }
         });
         window.addEventListener("afterprint", () => {
           printing = false;
           events.open = eventsWereOpen;
+          if (memoryDetails) memoryDetails.open = memoryWasOpen;
           requestAnimationFrame(resizeCharts);
         });
         const reportReady = (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {

@@ -63,6 +63,14 @@ describe("ReportsPage", () => {
 
     expect(await screen.findByText("会话档案")).toBeInTheDocument();
     expect(await screen.findByText(/共 1 条/)).toBeInTheDocument();
+    expect(screen.getByText("抖音")).toBeInTheDocument();
+    expect(screen.getByText(/测试 iPhone/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(sessionDetailFixture.session.app_id!),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(sessionDetailFixture.session.device_id),
+    ).not.toBeInTheDocument();
     expect(screen.getByText("查看详情")).toHaveAttribute(
       "href",
       "/?session=session-1",

@@ -56,11 +56,7 @@ class BaseMobileAdapter(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    async def get_process_pid(self, device: DeviceInfo, bundle_id: str) -> int | None:
-        raise NotImplementedError
-
-    @abstractmethod
-    async def get_battery_snapshot(self, device: DeviceInfo) -> dict[str, Any]:
+    async def get_process_pid(self, device: DeviceInfo, app_id: str) -> int | None:
         raise NotImplementedError
 
     @abstractmethod

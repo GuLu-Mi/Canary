@@ -462,7 +462,7 @@ input[type="checkbox"] {
 }
 .threshold-grid {
   padding-top: 24px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
 }
 .setup-actions {
@@ -604,7 +604,8 @@ input.search-select-input {
 }
 .track-view-control select {
   appearance: none;
-  width: 190px;
+  width: 300px;
+  max-width: calc(100vw - 110px);
   height: 38px;
   padding: 7px 36px 7px 13px;
   border: 1px solid var(--cs-line);
@@ -871,7 +872,7 @@ input.search-select-input {
   overflow-wrap: anywhere;
 }
 .session-device {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--cs-muted);
   opacity: 0.9;
   margin-top: 5px;
@@ -1377,15 +1378,28 @@ input.search-select-input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-bottom: 22px;
 }
 .back-link {
-  color: var(--cs-muted);
-  font-size: 14px;
-  padding: 8px 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 10px 16px;
+  border: 1px solid var(--cs-line);
+  border-radius: 8px;
+  background: var(--cs-surface);
+  color: var(--cs-ink);
+  font-size: 16px;
+  font-weight: 500;
+  white-space: nowrap;
 }
 .back-link:hover {
+  border-color: var(--cs-accent);
+  background: var(--cs-tint);
   color: var(--cs-accent);
 }
 .export-menu {
@@ -1506,3 +1520,7 @@ input.search-select-input {
     margin-bottom: 20px;
   }
 }
+
+.initial-target dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; margin: 20px 0; }
+.initial-target dt { color: var(--cs-muted); font-size: 13px; }
+.initial-target dd { margin: 5px 0 0; overflow-wrap: anywhere; }

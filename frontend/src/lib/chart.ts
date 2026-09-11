@@ -7,13 +7,19 @@ import {
   niceStep,
   parseTimestamp,
 } from "./format";
-import { CHART_DEFINITIONS, isHiddenMetric, prettyMetricName } from "./metrics";
+import {
+  CHART_DEFINITIONS,
+  isHiddenMetric,
+  metricPresentation,
+} from "./metrics";
 
 const MAX_RENDER_POINTS_PER_METRIC = 800;
 
 export interface ChartSpec {
   metricName: string;
   title: string;
+  context?: string;
+  selectionTitle?: string;
   unit: string;
   points: MetricPoint[];
 }
@@ -36,10 +42,6 @@ export interface RenderChartData {
 interface TimedPoint {
   timeSec: number;
   value: number;
-}
-
-function metricMap(detail: SessionDetail): Record<string, MetricPoint[]> {
-  return detail.metrics ?? {};
 }
 
 function buildYAxis(values: number[], targetTickCount = 5) {
@@ -90,60 +92,23 @@ function normalizeChartPoints(
 ): { points: TimedPoint[]; totalDurationSec: number } {
   const startedAt = parseTimestamp(detail.session?.started_at);
   const endedAt = parseTimestamp(detail.session?.ended_at);
-  const normalized = points.reduce<
-    Array<{ index: number; value: number; elapsedSec: number | null }>
-  >((accumulator, point, index) => {
-    if (point.value === null || point.value === undefined) return accumulator;
+  const normalized = points.flatMap((point) => {
+    if (point.value === null || point.value === undefined) return [];
     const value = Number(point.value);
-    if (!Number.isFinite(value)) return accumulator;
+    if (!Number.isFinite(value) || !Number.isFinite(point.elapsed_sec)) return [];
+    return [{ value, timeSec: point.elapsed_sec }];
+  });
+  if (!normalized.length) return { points: [], totalDurationSec: 0 };
 
-    const pointTs = parseTimestamp(point.ts);
-    const elapsedSec =
-      startedAt !== null && pointTs !== null
-        ? Math.max(0, (pointTs - startedAt) / 1000)
-        : null;
-
-    accumulator.push({
-      index,
-      value,
-      elapsedSec,
-    });
-    return accumulator;
-  }, []);
-
-  if (!normalized.length) {
-    return { points: [], totalDurationSec: 0 };
-  }
-
-  const maxElapsed = normalized.reduce((maxValue, point) => {
-    if (point.elapsedSec === null) return maxValue;
-    return Math.max(maxValue, point.elapsedSec);
-  }, 0);
-
-  let totalDurationSec = 0;
+  let totalDurationSec = normalized.reduce((duration, point) => Math.max(duration, point.timeSec), 1);
   if (startedAt !== null) {
     if (endedAt !== null) {
-      totalDurationSec = Math.max(0, (endedAt - startedAt) / 1000);
+      totalDurationSec = Math.max(totalDurationSec, (endedAt - startedAt) / 1000);
     } else if (detail.live) {
-      totalDurationSec = Math.max(0, (Date.now() - startedAt) / 1000);
+      totalDurationSec = Math.max(totalDurationSec, (Date.now() - startedAt) / 1000);
     }
   }
-  totalDurationSec = Math.max(totalDurationSec, maxElapsed);
-  if (totalDurationSec <= 0) {
-    totalDurationSec = Math.max(normalized.length - 1, 1);
-  }
-
-  const fallbackDenominator = Math.max(normalized.length - 1, 1);
-  return {
-    totalDurationSec,
-    points: normalized.map((point, index) => ({
-      value: point.value,
-      timeSec:
-        point.elapsedSec !== null
-          ? point.elapsedSec
-          : (index / fallbackDenominator) * totalDurationSec,
-    })),
-  };
+  return { points: normalized, totalDurationSec };
 }
 
 function elapsedSessionSeconds(
@@ -168,15 +133,20 @@ export function buildGapAwareLineData(
     order: 1,
   }));
 
-  points.forEach((point) => {
+  points.forEach((point, index) => {
+    const previous = points[index - 1];
+    if (previous?.source_epoch !== undefined && point.source_epoch !== undefined && previous.source_epoch !== point.source_epoch) {
+      const timeSec = point.elapsed_sec;
+      if (Number.isFinite(timeSec)) values.push({timeSec, value:null, order:0});
+    }
     if (
       point.value !== null &&
       point.value !== undefined &&
       Number.isFinite(Number(point.value))
     )
       return;
-    const timeSec = elapsedSessionSeconds(point.ts, detail);
-    if (timeSec !== null) values.push({ timeSec, value: null, order: 0 });
+    const timeSec = point.elapsed_sec;
+    if (Number.isFinite(timeSec)) values.push({ timeSec, value: null, order: 0 });
   });
 
   gaps.forEach((gap) => {
@@ -225,7 +195,7 @@ export function sessionDurationSeconds(detail: SessionDetail): number {
     points.forEach((point) => {
       duration = Math.max(
         duration,
-        elapsedSessionSeconds(point.ts, detail) ?? 0,
+        Number.isFinite(point.elapsed_sec) ? point.elapsed_sec : 0,
       );
     }),
   );
@@ -313,6 +283,20 @@ export function buildMetricChartOption(
     },
     tooltip: {
       trigger: "axis",
+      renderMode: "richText",
+      formatter: (params: unknown) => {
+        const entry = (Array.isArray(params) ? params[0] : params) as {value?:[number,number|null]};
+        const time = entry?.value?.[0];
+        if (typeof time !== "number") return "";
+        const lines = [`${formatDuration(time)} · ${spec.title}: ${entry.value?.[1] == null ? "—" : formatMetricValue(Number(entry.value[1]), spec.unit)}`];
+        if (spec.metricName === "android_uid_total_kibps") {
+          for (const [id, label] of [["android_uid_rx_kibps","下载"],["android_uid_tx_kibps","上传"]]) {
+            const reading = readMetricAt(detail,id,time);
+            lines.push(`${label}: ${reading ? formatMetricValue(reading.value,spec.unit) : "—"}`);
+          }
+        }
+        return lines.join("\n");
+      },
       confine: true,
       axisPointer: {
         type: "line",
@@ -495,51 +479,10 @@ function compressChartPoints(
 }
 
 export function buildChartSpecs(detail: SessionDetail): ChartSpec[] {
-  const selected = new Set(detail.session?.metrics ?? []);
-  const metrics = metricMap(detail);
-  const specs: ChartSpec[] = [];
-  const seen = new Set<string>();
-
-  const addSpec = (
-    metricName: string,
-    fallbackTitle?: string,
-    fallbackUnit = "",
-  ) => {
-    if (seen.has(metricName)) return;
-    seen.add(metricName);
-    const definition = CHART_DEFINITIONS[metricName] || {};
-    specs.push({
-      metricName,
-      title: definition.title || fallbackTitle || prettyMetricName(metricName),
-      unit: definition.unit || fallbackUnit || "",
-      points: metrics[metricName] || [],
-    });
-  };
-
-  if (selected.has("cpu")) {
-    addSpec("cpu_usage");
-  }
-  if (selected.has("memory")) {
-    addSpec("phys_footprint_mb");
-    addSpec("resident_size_mb");
-  }
-  if (selected.has("network")) {
-    addSpec("app_network_kbps");
-  }
-  if (selected.has("fps")) {
-    addSpec("app_fps");
-  }
-  if (selected.has("battery")) {
-    addSpec("app_energy_impact");
-    addSpec("battery_temp_c");
-  }
-
-  Object.keys(metrics).forEach((metricName) => {
-    if (isHiddenMetric(metricName)) return;
-    addSpec(metricName);
-  });
-
-  return specs;
+  return (detail.definitions ?? [])
+    .filter(def => !isHiddenMetric(def.metric_id))
+    .map(def => ({ metricName: def.metric_id, ...metricPresentation(def.metric_id, def), points: detail.metrics?.[def.metric_id] ?? [] }))
+    .sort((left, right) => left.order - right.order);
 }
 
 export function buildRenderChartData(

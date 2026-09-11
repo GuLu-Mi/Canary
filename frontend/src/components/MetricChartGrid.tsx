@@ -1,36 +1,30 @@
 import { useMemo, useState } from "react";
 import type { SessionDetail } from "../api/types";
 import { buildChartSpecs, sessionDurationSeconds } from "../lib/chart";
+import { metricStatusText } from "../lib/status";
 import { MetricChart } from "./MetricChart";
 
 const FULL_RANGE = { start: 0, end: 100 };
-const PRIMARY = [
-  "cpu_usage",
-  "phys_footprint_mb",
-  "app_fps",
-  "app_network_kbps",
-];
+
+function emptyMetricText(detail: SessionDetail, metricName: string): string {
+  return metricStatusText(detail.metric_states?.[metricName], metricName)
+    ?? (detail.live ? "等待数据" : "本次采集没有可用数据");
+}
+
 export function MetricChartGrid({ detail }: { detail: SessionDetail | null }) {
   const [ranges, setRanges] = useState<
     Record<string, { start: number; end: number }>
   >({});
   const [focus, setFocus] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState(false);
   const specs = useMemo(
     () => (detail ? buildChartSpecs(detail) : []),
     [detail],
   );
   const duration = detail ? sessionDurationSeconds(detail) : 1;
   if (!detail) return null;
-  const primary = PRIMARY.flatMap((name) =>
-    specs.filter((spec) => spec.metricName === name),
-  );
-  const extra = specs.filter((spec) => !PRIMARY.includes(spec.metricName));
   const visible = focus
     ? specs.filter((spec) => spec.metricName === focus)
-    : expanded || !primary.length
-      ? [...primary, ...extra]
-      : primary;
+    : specs;
   return (
     <div id="chart-grid" className="performance-tracks">
       <div className="timeline-head">
@@ -50,7 +44,7 @@ export function MetricChartGrid({ detail }: { detail: SessionDetail | null }) {
                 <option value="">多轨总览</option>
                 {specs.map((spec) => (
                   <option key={spec.metricName} value={spec.metricName}>
-                    {spec.title}
+                    {spec.selectionTitle ?? spec.title}
                   </option>
                 ))}
               </select>
@@ -90,16 +84,7 @@ export function MetricChartGrid({ detail }: { detail: SessionDetail | null }) {
               current === spec.metricName ? null : spec.metricName,
             )
           }
-          emptyText={
-            detail.metric_states?.[spec.metricName]?.state === "unavailable"
-              ? detail.metric_states[spec.metricName].message ||
-                "设备未提供此指标的数据"
-              : detail.metric_states?.[spec.metricName]?.state === "failed"
-                ? "采样失败，请查看日志"
-                : detail.live
-                  ? "等待数据"
-                  : "本次采集没有可用数据"
-          }
+          emptyText={emptyMetricText(detail, spec.metricName)}
         />
       ))}
       {!specs.length ? <div className="empty">正在等待采样数据…</div> : null}
@@ -107,15 +92,6 @@ export function MetricChartGrid({ detail }: { detail: SessionDetail | null }) {
         <span>
           悬停查看实际样本；键盘 ← → 查看读数，Esc 返回最新。断线表示数据缺失。
         </span>
-        {extra.length && !focus && primary.length ? (
-          <button
-            className="quiet-btn"
-            onClick={() => setExpanded((value) => !value)}
-            aria-expanded={expanded}
-          >
-            {expanded ? "收起扩展指标 −" : `扩展指标 · ${extra.length} +`}
-          </button>
-        ) : null}
       </div>
     </div>
   );

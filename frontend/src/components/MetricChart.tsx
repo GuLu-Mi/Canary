@@ -17,6 +17,7 @@ import {
   formatMetricValue,
   formatSummary,
 } from "../lib/format";
+import { metricStatusText } from "../lib/status";
 import { useTheme } from "../theme";
 import { EChart } from "./EChart";
 
@@ -61,16 +62,15 @@ export function MetricChart({
     event.preventDefault();
   };
   const { palette } = useTheme();
-  const color =
-    spec.metricName.includes("memory") ||
-    spec.metricName.includes("footprint") ||
-    spec.metricName.includes("resident")
-      ? palette.memory
-      : spec.metricName.includes("fps") || spec.metricName.includes("energy")
-        ? palette.fps
-        : spec.metricName.includes("network")
-          ? palette.network
-          : palette.cpu;
+  const definition = detail.definitions?.find(def => def.metric_id === spec.metricName);
+  const group = definition?.group ?? (
+    /memory|footprint|resident|_pss_|_rss_/.test(spec.metricName) ? "memory"
+      : /fps|energy/.test(spec.metricName) ? "fps"
+        : /network|_uid_/.test(spec.metricName) ? "network" : "cpu"
+  );
+  const color = group === "memory" ? palette.memory
+    : group === "fps" || group === "energy" ? palette.fps
+      : group === "network" ? palette.network : palette.cpu;
   const option = useMemo(
     () =>
       buildMetricChartOption(detail, spec, {
@@ -85,10 +85,9 @@ export function MetricChart({
   const hasData = spec.points.some(
     (point) => point.value !== null && Number.isFinite(point.value),
   );
-  const unavailable =
-    detail.metric_states?.[spec.metricName]?.state === "unavailable";
   const interrupted =
-    detail.metric_states?.[spec.metricName]?.state === "interrupted";
+    ["interrupted","gap"].includes(detail.metric_states?.[spec.metricName]?.state ?? "");
+  const statusText = metricStatusText(detail.metric_states?.[spec.metricName], spec.metricName);
   const summary = detail.summary[spec.metricName] as
     { avg?: number; max?: number } | undefined;
   const onVisibleRangeChange = useCallback(
@@ -114,7 +113,7 @@ export function MetricChart({
           onClick={onFocus}
           aria-describedby={readoutId}
           aria-pressed={focused}
-          aria-label={`${focused ? "退出聚焦" : "聚焦"}${spec.title}`}
+          aria-label={`${focused ? "退出聚焦" : "聚焦"}${spec.selectionTitle ?? spec.title}`}
         >
           <span className="track-label">
             <i style={{ background: color }} />
@@ -125,18 +124,18 @@ export function MetricChart({
               {reading ? formatMetricValue(reading.value) : "—"}
               <small>{spec.unit}</small>
             </strong>
+            {spec.context ? <span className="track-sample">{spec.context}</span> : null}
+            {statusText ? <span role="status" className="track-sample">{statusText}</span> : null}
+            {spec.metricName === "android_uid_total_kibps" ? <span className="track-sample">{[["android_uid_rx_kibps","下载"],["android_uid_tx_kibps","上传"]].map(([id,label])=>{const item=readMetricAt(detail,id,position);return `${label} ${item ? formatMetricValue(item.value) : "—"} ${spec.unit}`;}).join(" · ")}</span> : null}
             <span className="track-summary">
-              平均 {formatSummary(summary?.avg)} · 峰值{" "}
-              {formatSummary(summary?.max)}
+              {definition?.aggregation === "cumulative" ? <>当前累计 {formatSummary(spec.points.filter(point=>point.value!==null).at(-1)?.value)}</> : <>平均 {formatSummary(summary?.avg)} · 峰值 {formatSummary(summary?.max)}</>}
             </span>
             <span className="track-sample">
               {reading
                 ? `采样于 ${formatDuration(reading.timeSec)}`
-                : unavailable
-                  ? "不可用"
-                  : interrupted
-                    ? "采样中断"
-                    : "当前无样本"}
+                : interrupted
+                  ? "采样中断"
+                  : "当前无样本"}
             </span>
           </span>
         </button>
@@ -165,7 +164,7 @@ export function MetricChart({
           onCursorChange={onCursorChange}
           onCursorLeave={() => setCursor(null)}
           onKeyDown={onKeyDown}
-          ariaLabel={`${spec.title}图表，左右方向键查看样本，Home 和 End 跳到两端，Esc 返回最新`}
+          ariaLabel={`${spec.selectionTitle ?? spec.title}图表，左右方向键查看样本，Home 和 End 跳到两端，Esc 返回最新`}
           describedBy={readoutId}
           onVisibleRangeChange={onVisibleRangeChange}
         />

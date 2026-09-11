@@ -6,16 +6,8 @@ import {
 } from "../lib/validation";
 import { BundlePicker } from "./BundlePicker";
 import { DevicePicker } from "./DevicePicker";
-
-export const METRIC_OPTIONS = [
-  { value: "cpu", label: "CPU" },
-  { value: "memory", label: "内存" },
-  { value: "network", label: "网络" },
-  { value: "fps", label: "屏幕帧率" },
-  { value: "battery", label: "耗电" },
-] as const;
-
-export type MetricOptionValue = (typeof METRIC_OPTIONS)[number]["value"];
+import { memoryThresholdLabel, metricOptionsForPlatform, type MetricOptionValue } from "../lib/metrics";
+export { METRIC_OPTIONS, type MetricOptionValue } from "../lib/metrics";
 export type SessionActionMode = "start" | "stop" | "stopping";
 
 export function SessionForm({
@@ -27,10 +19,10 @@ export function SessionForm({
   durationSec,
   thresholdCpu,
   thresholdMemory,
-  thresholdTemp,
   selectedMetrics,
   bundleSearch,
   appsLoading,
+  appNamesLoading = false,
   appsError,
   locked,
   notice,
@@ -43,7 +35,6 @@ export function SessionForm({
   onDurationSecChange,
   onThresholdCpuChange,
   onThresholdMemoryChange,
-  onThresholdTempChange,
   onMetricToggle,
   onAction,
 }: {
@@ -55,10 +46,10 @@ export function SessionForm({
   durationSec: string;
   thresholdCpu: string;
   thresholdMemory: string;
-  thresholdTemp: string;
   selectedMetrics: MetricOptionValue[];
   bundleSearch: string;
   appsLoading: boolean;
+  appNamesLoading?: boolean;
   appsError: boolean;
   locked: boolean;
   notice?: ReactNode;
@@ -71,10 +62,11 @@ export function SessionForm({
   onDurationSecChange: (value: string) => void;
   onThresholdCpuChange: (value: string) => void;
   onThresholdMemoryChange: (value: string) => void;
-  onThresholdTempChange: (value: string) => void;
   onMetricToggle: (value: MetricOptionValue, checked: boolean) => void;
   onAction: () => void;
 }) {
+  const platform = devices.find(device => device.device_id === selectedDeviceUdid)?.platform;
+  const metricOptions = metricOptionsForPlatform(platform);
   const lockAttrs = locked
     ? {
         "data-collection-locked": "true",
@@ -113,6 +105,7 @@ export function SessionForm({
             deviceSelected={Boolean(selectedDeviceUdid)}
             locked={locked}
             loading={appsLoading}
+            namesLoading={appNamesLoading}
             error={appsError}
             search={bundleSearch}
             onSearchChange={onBundleSearchChange}
@@ -149,15 +142,14 @@ export function SessionForm({
       <fieldset className="metric-fieldset">
         <legend>采集指标</legend>
         <div className="metric-picker">
-          {METRIC_OPTIONS.map((metric) => (
+          {metricOptions.map((metric) => (
             <label key={metric.value} className={lockedClass} {...lockAttrs}>
               <input
                 type="checkbox"
                 value={metric.value}
+                disabled={locked}
                 checked={selectedMetrics.includes(metric.value)}
-                onChange={(event) =>
-                  onMetricToggle(metric.value, event.target.checked)
-                }
+                onChange={event => onMetricToggle(metric.value, event.target.checked)}
               />
               {metric.label}
             </label>
@@ -165,7 +157,7 @@ export function SessionForm({
         </div>
       </fieldset>
       <details className="setup-advanced">
-        <summary>高级设置 · 告警阈值</summary>
+        <summary>告警设置</summary>
         <div className="field-grid threshold-grid">
           <label className={lockedClass} {...lockAttrs}>
             <span>CPU 告警阈值</span>
@@ -186,7 +178,7 @@ export function SessionForm({
             />
           </label>
           <label className={lockedClass} {...lockAttrs}>
-            <span>内存告警阈值（MB）</span>
+            <span>{memoryThresholdLabel(platform)}</span>
             <input
               id="threshold-memory"
               type="number"
@@ -202,23 +194,6 @@ export function SessionForm({
               }
             />
           </label>
-          <label className={lockedClass} {...lockAttrs}>
-            <span>设备电池温度告警阈值（℃）</span>
-            <input
-              id="threshold-temp"
-              type="number"
-              step="0.1"
-              min="0"
-              placeholder="例如 42"
-              value={thresholdTemp}
-              onKeyDown={guardNonNegativeNumberKey}
-              onChange={(event) =>
-                onThresholdTempChange(
-                  sanitizeNonNegativeNumber(event.target.value),
-                )
-              }
-            />
-          </label>
         </div>
       </details>
       {error ? (
@@ -229,7 +204,7 @@ export function SessionForm({
       <div className="setup-actions">
         <span className="muted">
           {!selectedDeviceUdid
-            ? "连接 iPhone 后刷新设备"
+            ? "连接设备后刷新"
             : !selectedMetrics.length
               ? "至少选择一项采集指标"
               : startBlockedReason || "采集数据与报告保存在本机"}
@@ -241,6 +216,7 @@ export function SessionForm({
           disabled={
             locked ||
             !selectedDeviceUdid ||
+            !selectedBundleId ||
             !selectedMetrics.length ||
             Boolean(startBlockedReason)
           }

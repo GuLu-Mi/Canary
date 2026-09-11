@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +8,8 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from .chart_metadata import build_metric_chart_metadata
 from .db import Database
-from .presentation import metric_label, metric_unit, ordered_metric_names, status_label
-from .utils import BEIJING_TZ, parse_timestamp
+from .presentation import metric_context, metric_label, metric_order, status_label
+from .utils import format_beijing_time, parse_timestamp
 
 
 class ReportRenderer:
@@ -20,10 +19,6 @@ class ReportRenderer:
             autoescape=select_autoescape(["html", "xml"]),
         )
         self.echarts_runtime_path = Path(__file__).resolve().parent / "report_assets" / "echarts.min.js"
-
-    @staticmethod
-    def _parse_timestamp(value: str | None) -> datetime | None:
-        return parse_timestamp(value, default_tz=BEIJING_TZ)
 
     @staticmethod
     def _decimal_places_for_step(step: float) -> int:
@@ -126,14 +121,20 @@ class ReportRenderer:
         return [*padded, *points]
 
     @staticmethod
-    def _pad_trailing_value_gap(points: list[dict[str, float]], total_duration_sec: float, fill_value: float = 0.0) -> list[dict[str, float]]:
+    def _pad_trailing_value_gap(
+        points: list[dict[str, float]], total_duration_sec: float, fill_value: float = 0.0
+    ) -> list[dict[str, float]]:
         if not points:
             return points
         last_point = points[-1]
         if not math.isfinite(last_point["time_sec"]) or last_point["time_sec"] >= total_duration_sec:
             return points
         if last_point["value"] != fill_value:
-            return [*points, {"time_sec": last_point["time_sec"], "value": fill_value}, {"time_sec": total_duration_sec, "value": fill_value}]
+            return [
+                *points,
+                {"time_sec": last_point["time_sec"], "value": fill_value},
+                {"time_sec": total_duration_sec, "value": fill_value},
+            ]
         return [*points, {"time_sec": total_duration_sec, "value": fill_value}]
 
     @classmethod
@@ -147,22 +148,18 @@ class ReportRenderer:
         width: int = 860,
         height: int = 260,
     ) -> dict[str, Any]:
-        started_at = cls._parse_timestamp(session.get("started_at"))
-        ended_at = cls._parse_timestamp(session.get("ended_at"))
-        normalized: list[dict[str, float | None]] = []
+        started_at = parse_timestamp(session.get("started_at"))
+        ended_at = parse_timestamp(session.get("ended_at"))
+        normalized: list[dict[str, float]] = []
 
-        for index, point in enumerate(points):
+        for point in points:
             raw_value = point.get("value")
             if raw_value is None:
                 continue
             value = float(raw_value)
             if not math.isfinite(value):
                 continue
-            point_ts = cls._parse_timestamp(point.get("ts"))
-            elapsed_sec = None
-            if started_at and point_ts:
-                elapsed_sec = max(0.0, (point_ts - started_at).total_seconds())
-            normalized.append({"index": float(index), "value": value, "elapsed_sec": elapsed_sec})
+            normalized.append({"value": value, "elapsed_sec": float(point["elapsed_sec"])})
 
         if not normalized:
             return {
@@ -175,21 +172,20 @@ class ReportRenderer:
                 "y_step": 1.0,
             }
 
-        max_elapsed = max((point["elapsed_sec"] or 0.0) for point in normalized)
+        max_elapsed = max(point["elapsed_sec"] for point in normalized)
         total_duration_sec = 0.0
         if started_at and ended_at:
             total_duration_sec = max(0.0, (ended_at - started_at).total_seconds())
         total_duration_sec = max(total_duration_sec, max_elapsed)
         if total_duration_sec <= 0:
-            total_duration_sec = max(len(normalized) - 1, 1)
+            total_duration_sec = 1.0
 
-        fallback_denominator = max(len(normalized) - 1, 1)
         chart_points = [
             {
-                "value": float(point["value"] or 0.0),
-                "time_sec": float(point["elapsed_sec"]) if point["elapsed_sec"] is not None else (index / fallback_denominator) * total_duration_sec,
+                "value": point["value"],
+                "time_sec": point["elapsed_sec"],
             }
-            for index, point in enumerate(normalized)
+            for point in normalized
         ]
 
         actual_values = [point["value"] for point in chart_points]
@@ -245,46 +241,94 @@ class ReportRenderer:
         session = db.get_session(session_id)
         if not session:
             raise ValueError(f"Unknown session {session_id}")
+        definitions = {d.metric_id: d for d in db.get_metric_definitions(session_id)}
         summary = db.metric_summary(session_id)
         metric_series = db.metric_series(session_id, slim=True)
-        raw_session = db.get_session_raw(session_id) or session
         metric_gaps, metric_states = build_metric_chart_metadata(
-            raw_session,
+            session,
             metric_series,
             db.list_metric_stream_events(session_id),
+            definitions=list(definitions.values()),
         )
-        # A known unavailable or failed metric belongs in the document even when no fake
-        # NULL samples were written; otherwise its diagnostic disappears on export.
-        report_metric_names = set(summary) | {
-            name for name, state in metric_states.items() if state["state"] in {"unavailable", "failed"}
-        }
-        ordered_metrics = ordered_metric_names(session.get("metrics"), report_metric_names)
+        ordered_metrics = [
+            d.metric_id
+            for d in sorted(definitions.values(), key=lambda d: metric_order(d.metric_id, d.order))
+            if d.metric_id not in {"android_uid_rx_kibps", "android_uid_tx_kibps"}
+        ]
         report_metrics = []
         for metric_name in ordered_metrics:
-            unit = metric_unit(metric_name)
+            definition = definitions[metric_name]
+            unit = definition.unit
             stats = summary.get(metric_name, {"count": 0, "min": None, "max": None, "avg": None})
             chart = self._chart(
                 metric_series.get(metric_name, []),
                 session,
                 unit,
-                pad_trailing_zero_gap=metric_name == "app_network_kbps",
+                pad_trailing_zero_gap=False,
             )
             step = float(chart.get("y_step", 1.0))
             report_metrics.append(
                 {
                     "metric_name": metric_name,
-                    "label": metric_label(metric_name),
+                    "label": metric_label(metric_name, definition.label),
+                    "context": metric_context(metric_name, definition.scope),
+                    "source": definition.source,
+                    "source_label": (
+                        {
+                            "android.proc.stat": "proc CPU",
+                            "android.proc.status": "proc RSS",
+                            "android.meminfo": "MemoryInfo",
+                            "android.netstats.uid": "UID 计数",
+                            "android.uid_counters": "UID 计数",
+                            "android.connectivity.uid": "UID 计数",
+                            "android.netd.uid": "UID 计数",
+                            "instruments.sysmon": "Instruments",
+                            "instruments.graphics": "Graphics",
+                            "instruments.energy": "Energy",
+                            "pcapd": "pcapd",
+                        }.get(definition.source, definition.source)
+                    ),
+                    "scope": definition.scope,
                     "unit": unit,
+                    "scope_label": (
+                        {
+                            "main_process": "主进程",
+                            "selected_process": "指定进程",
+                            "app_uid": "应用 UID",
+                            "shared_uid": "共享 UID（包含其他应用）",
+                            "device": "设备级",
+                        }.get(definition.scope, definition.scope)
+                    ),
+                    "source_note": None,
+                    "network_directions": (
+                        [
+                            {"label": label, "text": self._format_metric_value(summary.get(name, {}).get("avg"), unit, step)}
+                            for name, label in [("android_uid_rx_kibps", "接收均值"), ("android_uid_tx_kibps", "发送均值")]
+                        ]
+                        if metric_name == "android_uid_total_kibps"
+                        else []
+                    ),
                     "stats": stats,
                     "chart": chart,
                     "chart_payload": {
                         "points": metric_series.get(metric_name, []),
+                        "directions": (
+                            {
+                                key: metric_series.get(name, [])
+                                for key, name in [("rx", "android_uid_rx_kibps"), ("tx", "android_uid_tx_kibps")]
+                            }
+                            if metric_name == "android_uid_total_kibps"
+                            else {}
+                        ),
                         "gaps": metric_gaps.get(metric_name, []),
                         "state": metric_states.get(metric_name),
                         "unit": unit,
-                        "started_at": raw_session.get("started_at"),
-                        "ended_at": raw_session.get("ended_at"),
+                        "started_at": session.get("started_at"),
+                        "ended_at": session.get("ended_at"),
                     },
+                    "headline_number": self._format_number(
+                        stats.get("max") if metric_name == "app_energy_impact" else stats.get("avg"), step
+                    ),
                     "headline_value": self._format_metric_value(
                         stats.get("max") if metric_name == "app_energy_impact" else stats.get("avg"),
                         unit,
@@ -299,18 +343,43 @@ class ReportRenderer:
         report_alerts = [
             {
                 **alert,
-                "metric_label": metric_label(alert["metric_name"]),
+                "metric_label": (
+                    metric_label(
+                        alert["metric_name"], definitions[alert["metric_name"]].label if alert["metric_name"] in definitions else None
+                    )
+                ),
             }
             for alert in db.list_alerts(session_id)
         ]
         logs = db.list_logs(session_id, limit=200)
-        platform_issues = [
-            log
-            for log in logs
-            if log.get("source") == "platform" and log.get("level") in {"WARNING", "ERROR"}
-        ]
+        platform_issues = [log for log in logs if log.get("source") == "platform" and log.get("level") in {"WARNING", "ERROR"}]
+        latest_pss = db.metric_series(session_id, limit_per_metric=1).get("android_pss_mib", [])
+        memory_breakdown = latest_pss[-1]["payload"].get("breakdown_mib") if latest_pss else None
+        memory_labels = {
+            "java": "Java Heap",
+            "native": "Native Heap",
+            "graphics": "Graphics",
+            "code": "Code",
+            "stack": "Stack",
+            "private_other": "Private Other",
+            "system": "System",
+        }
         return {
-            "session": session,
+            "memory_breakdown": [
+                {
+                    "label": memory_labels.get(key, key),
+                    "pss": self._format_metric_value(value.get("pss_mib"), "MiB"),
+                    "rss": self._format_metric_value(value.get("rss_mib"), "MiB"),
+                }
+                for key, value in (memory_breakdown or {}).items()
+            ],
+            "memory_breakdown_ts": format_beijing_time(latest_pss[-1]["ts"]) if latest_pss else None,
+            "session": {
+                **session,
+                "started_at": format_beijing_time(session.get("started_at")),
+                "ended_at": format_beijing_time(session.get("ended_at")),
+            },
+            "definitions": list(definitions.values()),
             "report_metrics": report_metrics,
             "logs": logs,
             "alerts": report_alerts,

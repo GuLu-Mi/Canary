@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "canary"
 version = "0.1.0"
-description = "Real-time iOS performance monitoring platform built on pymobiledevice3"
+description = "Local iOS and Android performance capture with pymobiledevice3 and ADB"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"

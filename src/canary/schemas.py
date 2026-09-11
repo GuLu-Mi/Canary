@@ -1,71 +1,193 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-
-MetricName = Literal["cpu", "memory", "battery", "network", "fps", "energy"]
+Platform = Literal["ios", "android"]
+MetricGroup = Literal["cpu", "memory", "fps", "network", "energy"]
+CapabilityState = Literal["available", "needs_action", "experimental", "unsupported"]
 
 
 class DeviceInfo(BaseModel):
-    udid: str
+    device_id: str
+    platform: Platform = "ios"
     name: str
-    product_type: str | None = None
-    product_version: str | None = None
+    os_version: str | None = None
+    api_level: int | None = None
+    model: str | None = None
     build_version: str | None = None
     connection_type: str | None = None
+    state: Literal["ready", "unauthorized", "offline"] = "ready"
     device_class: str | None = None
     cpu_core_count: int | None = None
     last_seen_at: datetime | None = None
     raw: dict[str, Any] = Field(default_factory=dict)
 
-    @property
-    def ios_major(self) -> int | None:
-        if not self.product_version:
-            return None
-        first = self.product_version.split(".", 1)[0]
-        try:
-            return int(first)
-        except ValueError:
-            return None
-
 
 class AppInfo(BaseModel):
-    bundle_id: str
+    app_id: str
     name: str
-    app_type: str | None = None
+    name_source: Literal["system", "apk", "override", "package_fallback"] = "system"
     version: str | None = None
+    user_id: int | None = None
+    uid: int | None = None
+    app_type: str | None = None
     short_version: str | None = None
     executable_name: str | None = None
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
-class SessionCreateRequest(BaseModel):
-    device_udid: str
-    bundle_id: str | None = None
-    session_name: str | None = None
-    metrics: list[MetricName] = Field(default_factory=lambda: ["cpu", "memory", "battery"])
+class ProcessTarget(BaseModel):
+    # Zero means the selected application has not started yet, never a /proc target.
+    pid: int = Field(ge=0)
+    starttime: int | None = None
+    uid: int | None = None
+    process_name: str
+    is_main: bool = True
+
+
+class MetricDefinition(BaseModel):
+    metric_id: str
+    group: MetricGroup
+    label: str
+    unit: str
+    scope: Literal["main_process", "selected_process", "app_uid", "shared_uid", "device"]
+    source: str
+    semantics_version: int = 1
+    normalization: str
+    aggregation: Literal["gauge", "rate", "cumulative"]
+    order: int
+
+
+class CaptureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    device_id: str = Field(min_length=1)
+    app_id: str = Field(min_length=1)
+    user_id: int | None = Field(default=None, ge=0)
+    app_name_override: str | None = Field(default=None, min_length=1, max_length=80)
+    session_name: str | None = Field(default=None, max_length=160)
+    groups: list[MetricGroup] = Field(min_length=1)
+    experimental_metrics: list[str] = Field(default_factory=list)
+    process_pid: int | None = Field(default=None, gt=0)
     duration_sec: int | None = Field(default=None, ge=0)
     thresholds: dict[str, float] = Field(default_factory=dict)
 
     @field_validator("thresholds")
     @classmethod
     def validate_thresholds(cls, value: dict[str, float]) -> dict[str, float]:
-        if any(threshold < 0 for threshold in value.values()):
-            raise ValueError("thresholds 中不能出现负数")
-        cpu_threshold = value.get("cpu_usage")
-        if cpu_threshold is not None and cpu_threshold > 100:
-            raise ValueError("CPU 告警阈值不能大于 100")
+        for name, threshold in value.items():
+            if not math.isfinite(threshold) or threshold < 0:
+                raise ValueError("告警阈值必须为有限的非负数")
+            if name in {"cpu_usage", "android_cpu_usage"} and threshold > 100:
+                raise ValueError("CPU 告警阈值不能大于 100")
         return value
+
+
+class CapturePlan(BaseModel):
+    device: DeviceInfo
+    app: AppInfo
+    target: ProcessTarget
+    definitions: list[MetricDefinition]
+    intervals_ms: dict[str, int] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+    unavailable_metrics: dict[str, str] = Field(default_factory=dict)
+
+
+class CollectionSample(BaseModel):
+    kind: Literal["sample"] = "sample"
+    metric_id: str
+    ts: str
+    elapsed_sec: float = Field(ge=0, allow_inf_nan=False)
+    window_sec: float = Field(ge=0, allow_inf_nan=False)
+    value: float = Field(allow_inf_nan=False)
+    quality: Literal["valid", "partial"] = "valid"
+    source_epoch: int = Field(default=0, ge=0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class CollectionStateEvent(BaseModel):
+    kind: Literal["state"] = "state"
+    metric_ids: list[str]
+    ts: str
+    elapsed_sec: float = Field(ge=0, allow_inf_nan=False)
+    state: Literal["starting", "collecting", "switching", "waiting_target", "gap", "unsupported", "stopped"]
+    reason: str | None = None
+    source_epoch: int = Field(default=0, ge=0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+CollectionEvent = Annotated[CollectionSample | CollectionStateEvent, Field(discriminator="kind")]
+
+
+class MetricCapability(BaseModel):
+    group: MetricGroup
+    state: CapabilityState
+    definitions: list[MetricDefinition] = Field(default_factory=list)
+    reason_code: str | None = None
+    message: str | None = None
+    action: str | None = None
+
+
+class CapabilityResponse(BaseModel):
+    device_id: str
+    app_id: str
+    user_id: int | None = None
+    capabilities: list[MetricCapability]
+    processes: list[ProcessTarget] = Field(default_factory=list)
+    checked_at: str
+    app: AppInfo | None = None
+
+
+class ProviderStatus(BaseModel):
+    platform: Platform
+    state: Literal["ready", "missing_dependency", "error"]
+    message: str | None = None
+    command: str | None = None
+    tunnel_running: bool | None = None
+
+
+class DiscoveryResult(BaseModel):
+    devices: list[DeviceInfo]
+    providers: list[ProviderStatus]
+
+
+class AppListResponse(BaseModel):
+    names_loading: bool = False
+    apps: list[AppInfo]
+    user_id: int | None = None
+
+
+class AppMetadataResponse(BaseModel):
+    app: AppInfo
+    state: Literal["ready", "pending", "unavailable"]
+    message: str | None = None
+
+
+class CompareMetric(BaseModel):
+    left_avg: float | None = None
+    right_avg: float | None = None
+    left_max: float | None = None
+    right_max: float | None = None
+    avg_delta: float | None = None
+    max_delta: float | None = None
+    comparable: bool
+    reason: str | None = None
 
 
 class SessionSummary(BaseModel):
     id: str
     session_name: str
-    device_udid: str
-    bundle_id: str | None
+    device_id: str
+    device_name: str | None = None
+    platform: Platform = "ios"
+    os_version: str | None = None
+    user_id: int | None = None
+    target: dict[str, Any] = Field(default_factory=dict)
+    app_id: str | None
+    app_name: str | None = None
     pid: int | None
     status: str
     metrics: list[str]
@@ -120,6 +242,7 @@ class DashboardState(BaseModel):
     adapter_mode: str
     tunneld_running: bool
     tunneld_command: str | None = None
+    providers: list[ProviderStatus] = Field(default_factory=list)
     default_metrics: list[str]
     session_heartbeat_interval_sec: int
 
@@ -156,6 +279,8 @@ class SessionDetailResponse(BaseModel):
     metrics: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     metric_gaps: dict[str, list["MetricGap"]] = Field(default_factory=dict)
     metric_states: dict[str, "MetricCollectionState"] = Field(default_factory=dict)
+    definitions: list[MetricDefinition] = Field(default_factory=list)
+    memory_breakdown: dict[str, Any] | None = None
     logs: list[dict[str, Any]] = Field(default_factory=list)
     alerts: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -180,4 +305,4 @@ class MetricCollectionState(BaseModel):
 class CompareSessionResponse(BaseModel):
     left: SessionSummary | None = None
     right: SessionSummary | None = None
-    diff: dict[str, dict[str, float | None]] = Field(default_factory=dict)
+    diff: dict[str, CompareMetric] = Field(default_factory=dict)

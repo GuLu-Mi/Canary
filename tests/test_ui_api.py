@@ -1,3 +1,4 @@
+from helpers import create_test_session
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -5,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from canary.app import create_app
-from canary.schemas import SessionCreateRequest
+from canary.schemas import CaptureRequest
 from canary.settings import Settings
 
 
@@ -50,12 +51,12 @@ def test_bootstrap_provides_command_for_configured_python(client, platform, pyth
 
 
 def test_session_tunnel_preflight_uses_configured_python(client):
-    device = client.get("/api/devices").json()[0]
+    device = client.get("/api/devices").json()["devices"][0]
     with patch.object(client.app.state.runtime.adapter, "tunneld_running", AsyncMock(return_value=False)):
         with patch("sys.platform", "darwin"):
             response = client.post(
                 "/api/sessions",
-                json={"device_udid": device["udid"], "bundle_id": "com.test.app", "metrics": ["cpu"]},
+                json={"device_id": device["device_id"], "app_id": "com.test.app", "groups": ["cpu"]},
             )
     assert response.status_code == 400
     assert response.json()["detail"].splitlines()[-1] == (
@@ -67,8 +68,8 @@ def test_session_tunnel_preflight_uses_configured_python(client):
 @pytest.mark.parametrize("download", [False, True])
 def test_report_renders_current_session_without_changing_saved_html(client, download):
     runtime = client.app.state.runtime
-    session = runtime.db.create_session(
-        SessionCreateRequest(device_udid="test-device", session_name="Current session report", metrics=["cpu"])
+    session = create_test_session(runtime.db,
+        CaptureRequest(app_id="com.example.app", device_id="test-device", session_name="Current session report", groups=["cpu"])
     )
     saved_path = runtime.settings.reports_dir / f"{session['id']}.html"
     saved_html = "<!doctype html><html><body>Outdated saved report</body></html>"
@@ -100,8 +101,8 @@ def test_unknown_report_returns_404(client, download):
 
 def test_report_download_does_not_create_saved_report(client):
     runtime = client.app.state.runtime
-    session = runtime.db.create_session(
-        SessionCreateRequest(device_udid="test-device", session_name="Unsaved session report", metrics=["cpu"])
+    session = create_test_session(runtime.db,
+        CaptureRequest(app_id="com.example.app", device_id="test-device", session_name="Unsaved session report", groups=["cpu"])
     )
 
     response = client.get(f"/reports/{session['id']}?download=true")

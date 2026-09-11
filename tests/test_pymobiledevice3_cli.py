@@ -56,5 +56,5 @@ class Pymobiledevice3CliAdapterTests(unittest.TestCase):
             devices = asyncio.run(adapter.list_devices())
 
             self.assertEqual(len(devices), 1)
-            self.assertEqual(devices[0].udid, "USB-DEVICE")
+            self.assertEqual(adapter._device_args(devices[0]), ["--udid", "USB-DEVICE"])
             self.assertEqual(devices[0].connection_type, "USB")

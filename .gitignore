@@ -24,6 +24,7 @@ ENV/
 
 # Project data & artifacts
 data/
+/data-*/
 artifacts/
 *.db
 *.db-journal
@@ -56,6 +57,7 @@ junit.xml
 
 # Reports output
 /reports/
+/output/playwright/
 
 # Frontend
 frontend/node_modules/

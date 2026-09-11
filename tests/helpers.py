@@ -9,6 +9,9 @@ from typing import Callable, Generator
 from fastapi.testclient import TestClient
 
 from canary.app import create_app
+from canary.db import Database
+from canary.metric_catalog import ios_definitions
+from canary.schemas import AppInfo, CapturePlan, CaptureRequest, CollectionSample, DeviceInfo, ProcessTarget
 from canary.settings import Settings
 
 
@@ -58,3 +61,30 @@ def make_test_client(temp_dir: Path) -> tuple[TestClient, Settings]:
     settings = make_test_settings(temp_dir)
     app = create_app(settings)
     return TestClient(app), settings
+
+
+def make_capture_plan(request: CaptureRequest) -> CapturePlan:
+    return CapturePlan(
+        device=DeviceInfo(device_id=request.device_id, name="Test iPhone"),
+        app=AppInfo(app_id=request.app_id, name=request.app_id, user_id=request.user_id),
+        target=ProcessTarget(pid=4242, process_name=request.app_id),
+        definitions=ios_definitions(request.groups),
+    )
+
+
+def create_test_session(db: Database, request: CaptureRequest, **kwargs):
+    return db.create_session(request, plan=make_capture_plan(request), **kwargs)
+
+
+def add_sample(
+    db: Database, session_id: str, metric_id: str, value: float, *,
+    elapsed_sec: float = 1, window_sec: float = 1,
+    ts: str = "2026-09-10T00:00:01+00:00", metadata=None,
+):
+    db.add_collection_event(
+        session_id,
+        CollectionSample(
+            metric_id=metric_id, value=value, ts=ts, elapsed_sec=elapsed_sec,
+            window_sec=window_sec, metadata=metadata or {},
+        ),
+    )

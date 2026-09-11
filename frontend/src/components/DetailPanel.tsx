@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SessionDetail } from "../api/types";
-import { formatDuration, parseTimestamp } from "../lib/format";
+import { formatDuration, parseTimestamp, formatTimestamp } from "../lib/format";
+import { InitialTargetDetails } from "./InitialTargetDetails";
 import { ReportExportMenu } from "./ReportExportMenu";
 import { statusLabel } from "../lib/status";
 import { AlertsPanel } from "./AlertsPanel";
@@ -52,7 +53,7 @@ export function DetailPanel({
       {!collectionLocked && actionMode === "start" ? (
         <div className="detail-navigation">
           <a className="back-link" href="/reports">
-            ← 会话档案
+            <span aria-hidden="true">←</span> 返回会话档案
           </a>
           <ReportExportMenu key={session.id} sessionId={session.id} />
         </div>
@@ -71,9 +72,9 @@ export function DetailPanel({
           </span>
         </div>
         <p className="muted">
-          {session.bundle_id || "设备级采集"}{" "}
+          {session.app_name || session.app_id || "设备级采集"}{" "}
           <span className="separator">/</span>{" "}
-          {session.started_at || "正在准备"}{" "}
+          {session.started_at ? formatTimestamp(session.started_at) : "正在准备"}{" "}
           <span className="separator">/</span> {session.sample_count ?? 0}{" "}
           个采样点
         </p>
@@ -92,8 +93,8 @@ export function DetailPanel({
             ▯
           </span>
           <div>
-            <strong>{deviceName || "iPhone"}</strong>
-            <p className="muted mono">{session.device_udid}</p>
+            <strong>{session.device_name || deviceName || "设备"}</strong>
+            <p className="muted">{session.platform === "android" ? "Android" : "iOS"} {session.os_version}</p>
           </div>
         </div>
         <div className="elapsed">
@@ -113,6 +114,8 @@ export function DetailPanel({
           </button>
         ) : null}
       </div>
+      <InitialTargetDetails session={session} />
+      {detail.memory_breakdown ? <details className="session-events"><summary>系统内存分类（最近样本）</summary><p>{formatTimestamp(detail.memory_breakdown.ts)}</p><table><thead><tr><th>分类</th><th>指标</th><th>MiB</th></tr></thead><tbody>{Object.entries((detail.memory_breakdown.values ?? {}) as Record<string,Record<string,number|null>>).flatMap(([category,values])=>Object.entries(values).map(([name,value])=><tr key={`${category}-${name}`}><td>{category}</td><td>{name}</td><td>{value === null ? "—" : value.toFixed(2)}</td></tr>))}</tbody></table></details> : null}
       <details className="session-events">
         <summary>
           会话事件{" "}

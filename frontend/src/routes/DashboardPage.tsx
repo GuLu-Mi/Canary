@@ -19,6 +19,7 @@ import {
 import { TunnelSetupNotice } from "../components/TunnelSetupNotice";
 import { ToastHost } from "../components/ToastHost";
 import { useApps } from "../hooks/useApps";
+import { memoryThresholdLabel, metricOptionsForPlatform } from "../lib/metrics";
 import { useBootstrap } from "../hooks/useBootstrap";
 import { useCollectionLock } from "../hooks/useCollectionLock";
 import { useDevices, useStartTunnel } from "../hooks/useDevices";
@@ -31,6 +32,7 @@ import { readNonNegativeThreshold } from "../lib/validation";
 const COLLECTING_STATUSES = new Set(["queued", "starting", "running"]);
 const POLLING_STATUSES = new Set(["queued", "starting", "running", "stopping"]);
 const TERMINAL_STATUSES = new Set(["finished", "error"]);
+const DEVICE_REFRESH_FEEDBACK_MS = 600;
 
 function normalizeSessionDetail(data: unknown): SessionDetail {
   const detail = data as SessionDetail;
@@ -100,7 +102,7 @@ export default function DashboardPage() {
   const [durationSec, setDurationSec] = useState("");
   const [thresholdCpu, setThresholdCpu] = useState("");
   const [thresholdMemory, setThresholdMemory] = useState("");
-  const [thresholdTemp, setThresholdTemp] = useState("");
+  const [refreshingDevices, setRefreshingDevices] = useState(false);
   const [selectedMetrics, setSelectedMetrics] = useState<MetricOptionValue[]>(
     () => METRIC_OPTIONS.map((metric) => metric.value),
   );
@@ -130,6 +132,7 @@ export default function DashboardPage() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const compareRequestRef = useRef(0);
+  const deviceRefreshRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
   const currentSessionIdRef = useRef<string | null>(null);
 
@@ -185,6 +188,12 @@ export default function DashboardPage() {
     liveSession.detail?.session.id === currentSessionId
       ? normalizeSessionDetail(liveSession.detail)
       : null;
+  const actionMode = sessionActionMode(detail, detailMode, stopping);
+  const collectionLocked =
+    postingLocked ||
+    Boolean(stopping) ||
+    (detailMode === "session" &&
+      Boolean(detail?.live && POLLING_STATUSES.has(detail.session.status)));
 
   useEffect(() => {
     if (detail && TERMINAL_STATUSES.has(detail.session.status))
@@ -192,17 +201,31 @@ export default function DashboardPage() {
   }, [detail?.session.status]);
 
   const sessions = sessionsQuery.data ?? [];
-  const devices = devicesQuery.data ?? [];
+  const devices = devicesQuery.data?.devices ?? [];
   const selectedDevice = devices.find(
-    (device) => device.udid === selectedDeviceUdid,
+    (device) => device.device_id === selectedDeviceUdid,
   );
   const needsTunnel =
+    selectedDevice?.platform === "ios" &&
     state?.adapter_mode !== "mock" &&
     state?.tunneld_running === false &&
-    Number.parseInt(selectedDevice?.product_version ?? "", 10) >= 17 &&
-    selectedMetrics.length > 0;
-  const appsQuery = useApps(selectedDeviceUdid || null);
-  const apps = selectedDeviceUdid ? (appsQuery.data ?? []) : [];
+    Number.parseInt(selectedDevice?.os_version ?? "", 10) >= 17;
+  const devicesSearching = refreshingDevices || devicesQuery.isFetching;
+  const appsQuery = useApps(selectedDeviceUdid || null, detailMode === "home" && !collectionLocked);
+  const apps = selectedDeviceUdid ? (appsQuery.data?.apps ?? []) : [];
+  const userId = apps.find(app => app.app_id === selectedBundleId)?.user_id ?? appsQuery.data?.user_id;
+  const initializedPlatform = useRef<string | null>(null);
+  useEffect(() => {
+    const platform = selectedDevice?.platform;
+    if (!platform || initializedPlatform.current === platform) return;
+    initializedPlatform.current = platform;
+    setSelectedMetrics(metricOptionsForPlatform(platform).map(metric => metric.value));
+  }, [selectedDevice?.platform]);
+  const preparationReason = selectedDevice && selectedDevice.state !== "ready"
+    ? selectedDevice.platform === "android"
+      ? "请解锁设备、开启 USB 调试并授权此电脑"
+      : "请解锁设备并信任此电脑"
+    : !selectedBundleId ? "请选择应用" : undefined;
 
   useEffect(() => {
     if (!bootstrapReady || !devicesQuery.isSuccess) return;
@@ -212,10 +235,10 @@ export default function DashboardPage() {
       return;
     }
     setSelectedDeviceUdid((current) => {
-      if (current && devices.some((device) => device.udid === current))
+      if (current && devices.some((device) => device.device_id === current))
         return current;
       setSelectedBundleId("");
-      return devices[0].udid;
+      return devices[0].device_id;
     });
   }, [bootstrapReady, devices, devicesQuery.isSuccess]);
 
@@ -270,13 +293,6 @@ export default function DashboardPage() {
     liveSession.setDetail,
     queryClient,
   ]);
-
-  const actionMode = sessionActionMode(detail, detailMode, stopping);
-  const collectionLocked =
-    postingLocked ||
-    Boolean(stopping) ||
-    (detailMode === "session" &&
-      Boolean(detail?.live && POLLING_STATUSES.has(detail.session.status)));
 
   useCollectionLock(collectionLocked, () => showToast("先停止采集再继续操作"));
   useSessionHeartbeat(
@@ -393,7 +409,7 @@ export default function DashboardPage() {
   };
 
   const startSession = async () => {
-    if (collectionLocked || !selectedMetrics.length || needsTunnel) return;
+    if (collectionLocked || !selectedMetrics.length || needsTunnel || preparationReason) return;
     setCreationError(null);
     setDetailError(null);
     setFrozen(false);
@@ -412,28 +428,25 @@ export default function DashboardPage() {
       );
       const memoryThreshold = readNonNegativeThreshold(
         thresholdMemory,
-        "内存告警阈值（MB）",
-      );
-      const tempThreshold = readNonNegativeThreshold(
-        thresholdTemp,
-        "设备电池温度告警阈值（℃）",
+        memoryThresholdLabel(selectedDevice?.platform),
       );
       const duration = readNonNegativeThreshold(durationSec, "持续时间（秒）");
-      if (cpuThreshold !== null) thresholds.cpu_usage = cpuThreshold;
-      if (memoryThreshold !== null)
-        thresholds.phys_footprint_mb = memoryThreshold;
-      if (tempThreshold !== null) thresholds.battery_temp_c = tempThreshold;
+      const isAndroid = selectedDevice?.platform === "android";
+      if (cpuThreshold !== null) thresholds[isAndroid ? "android_cpu_usage" : "cpu_usage"] = cpuThreshold;
+      if (memoryThreshold !== null) thresholds[isAndroid ? "android_rss_mib" : "phys_footprint_mb"] = memoryThreshold;
 
       const payload: SessionCreateRequest = {
-        device_udid: selectedDeviceUdid,
-        bundle_id: selectedBundleId || null,
+        device_id: selectedDeviceUdid,
+        app_id: selectedBundleId,
+        user_id: userId,
         session_name: sessionName || null,
-        metrics: selectedMetrics,
+        groups: selectedMetrics,
         duration_sec: duration !== null ? Number(duration) : null,
         thresholds,
       };
 
       setPostingLocked(true);
+      await queryClient.cancelQueries({ queryKey: ["apps", selectedDeviceUdid] });
       const created = await startSessionMutation.mutateAsync(payload);
       await queryClient.invalidateQueries({ queryKey: ["sessions"] });
       setDetailMode("session");
@@ -491,7 +504,9 @@ export default function DashboardPage() {
         }),
       );
       if (requestId !== compareRequestRef.current) return;
-      setCompareDetail(normalizeCompareResult(result));
+      const [leftDetail, rightDetail] = await Promise.all([fetchSessionDetail(compareLeft), fetchSessionDetail(compareRight)]);
+      if (requestId !== compareRequestRef.current) return;
+      setCompareDetail({...normalizeCompareResult(result),leftDefinitions:leftDetail.definitions,rightDefinitions:rightDetail.definitions});
       setCompareEmptyMessage(undefined);
     } catch (error) {
       if (requestId !== compareRequestRef.current) return;
@@ -514,13 +529,19 @@ export default function DashboardPage() {
   };
 
   const refreshDevices = async () => {
+    if (deviceRefreshRef.current || collectionLocked) return;
+    deviceRefreshRef.current = true;
+    setRefreshingDevices(true);
+    // Keep fast and slow lookups equally visible without delaying either request.
+    const feedback = sleep(DEVICE_REFRESH_FEEDBACK_MS);
     try {
-      const [deviceResult, bootstrapResult] = await Promise.all([
+      const [deviceResult, bootstrapResult, appResult] = await Promise.all([
         devicesQuery.refetch(),
         bootstrapQuery.refetch(),
+        selectedDeviceUdid ? appsQuery.refetch() : Promise.resolve(null),
       ]);
-      if (deviceResult.error || bootstrapResult.error)
-        throw deviceResult.error || bootstrapResult.error;
+      if (deviceResult.error || bootstrapResult.error || appResult?.error)
+        throw deviceResult.error || bootstrapResult.error || appResult?.error;
       setCreationError(null);
     } catch (error) {
       if (detailMode === "home")
@@ -528,6 +549,10 @@ export default function DashboardPage() {
           error instanceof Error ? error.message : "连接检查失败，请重试",
         );
       else showToast(error instanceof Error ? error.message : "请求失败");
+    } finally {
+      await feedback;
+      deviceRefreshRef.current = false;
+      setRefreshingDevices(false);
     }
   };
 
@@ -594,16 +619,20 @@ export default function DashboardPage() {
                       <span>03</span>开始记录
                     </li>
                   </ol>
-                  <p>用 USB 连接 iPhone，解锁设备并信任此电脑。</p>
+                  <p>{selectedDevice?.platform === "android"
+                    ? selectedDevice.state === "ready" ? "设备已连接，可以开始采集。" : "请开启 USB 调试，并在设备上授权此电脑。"
+                    : "用 USB 连接 iPhone，解锁后信任此电脑。"}</p>
                   <button
                     id="refresh-devices-btn"
                     className="quiet-btn"
                     type="button"
-                    disabled={collectionLocked || devicesQuery.isFetching}
+                    disabled={collectionLocked || devicesSearching}
+                    aria-busy={devicesSearching}
                     onClick={refreshDevices}
                   >
-                    {devicesQuery.isFetching ? "正在查找…" : "刷新设备 ↻"}
+                    {devicesSearching ? "正在查找…" : "刷新设备 ↻"}
                   </button>
+                  {devicesQuery.data?.providers.filter(provider=>provider.state!=="ready").map(provider=><div role="status" key={provider.platform}><p>{provider.platform === "android" ? "Android" : "iOS"}：{provider.message}</p>{provider.command ? <code>{provider.command}</code> : null}</div>)}
                   {devicesQuery.isError ? (
                     <p role="alert">设备读取失败，请刷新重试。</p>
                   ) : null}
@@ -614,14 +643,16 @@ export default function DashboardPage() {
                       <TunnelSetupNotice
                         command={state?.tunneld_command}
                         checking={
-                          bootstrapQuery.isFetching || devicesQuery.isFetching
+                          bootstrapQuery.isFetching || devicesSearching
                         }
                         onRecheck={() => void refreshDevices()}
                       />
+                    ) : selectedDevice?.platform === "android" && selectedDevice.state !== "ready" ? (
+                      <p role="status">Android USB 调试：请解锁设备并授权此电脑。</p>
                     ) : null
                   }
                   startBlockedReason={
-                    needsTunnel ? "启动隧道后，点击上方重新检查连接" : undefined
+                    needsTunnel ? "启动隧道后，点击上方重新检查连接" : preparationReason
                   }
                   error={creationError}
                   devices={devices}
@@ -632,10 +663,10 @@ export default function DashboardPage() {
                   durationSec={durationSec}
                   thresholdCpu={thresholdCpu}
                   thresholdMemory={thresholdMemory}
-                  thresholdTemp={thresholdTemp}
                   selectedMetrics={selectedMetrics}
                   bundleSearch={bundleSearch}
                   appsLoading={appsQuery.isLoading}
+                  appNamesLoading={appsQuery.data?.names_loading}
                   appsError={appsQuery.isError}
                   locked={collectionLocked}
                   onDeviceChange={handleDeviceChange}
@@ -645,7 +676,6 @@ export default function DashboardPage() {
                   onDurationSecChange={setDurationSec}
                   onThresholdCpuChange={setThresholdCpu}
                   onThresholdMemoryChange={setThresholdMemory}
-                  onThresholdTempChange={setThresholdTemp}
                   onMetricToggle={handleMetricToggle}
                   onAction={handleSessionAction}
                 />
@@ -688,7 +718,7 @@ export default function DashboardPage() {
               onAction={handleSessionAction}
               deviceName={
                 devices.find(
-                  (device) => device.udid === detail?.session.device_udid,
+                  (device) => device.device_id === detail?.session.device_id,
                 )?.name
               }
             />

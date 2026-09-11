@@ -88,10 +88,10 @@ class MockAdapter(BaseMobileAdapter):
     async def list_devices(self) -> list[DeviceInfo]:
         return [
             DeviceInfo(
-                udid="MOCK-00008140",
+                device_id="MOCK-00008140",
                 name="Mock iPhone 16 Pro",
-                product_type="iPhone17,2",
-                product_version="18.3",
+                model="iPhone17,2",
+                os_version="18.3",
                 build_version="22D68",
                 connection_type="USB",
                 device_class="iPhone",
@@ -103,23 +103,13 @@ class MockAdapter(BaseMobileAdapter):
 
     async def list_apps(self, device: DeviceInfo) -> list[AppInfo]:
         return [
-            AppInfo(bundle_id="com.demo.shopping", name="Demo Shop", short_version="5.2.1", version="50201"),
-            AppInfo(bundle_id="com.demo.video", name="Demo Video", short_version="8.1.0", version="80100"),
-            AppInfo(bundle_id="com.demo.superapp", name="Demo Super App", short_version="3.9.4", version="30904"),
+            AppInfo(app_id="com.demo.shopping", name="Demo Shop", short_version="5.2.1", version="50201"),
+            AppInfo(app_id="com.demo.video", name="Demo Video", short_version="8.1.0", version="80100"),
+            AppInfo(app_id="com.demo.superapp", name="Demo Super App", short_version="3.9.4", version="30904"),
         ]
 
-    async def get_process_pid(self, device: DeviceInfo, bundle_id: str) -> int | None:
-        return 4000 + abs(hash(bundle_id)) % 1000
-
-    async def get_battery_snapshot(self, device: DeviceInfo) -> dict[str, Any]:
-        now = utc_now().timestamp()
-        return {
-            "InstantAmperage": -180 + int(math.sin(now / 10.0) * 35),
-            "Temperature": 3520 + int(abs(math.sin(now / 18.0)) * 180),
-            "Voltage": 4350 + int(abs(math.cos(now / 11.0)) * 60),
-            "IsCharging": False,
-            "CurrentCapacity": 92 - int((now // 60) % 10),
-        }
+    async def get_process_pid(self, device: DeviceInfo, app_id: str) -> int | None:
+        return 4000 + abs(hash(app_id)) % 1000
 
     async def start_sysmon_stream(self, device: DeviceInfo, pid: int, interval_ms: int) -> JsonlStreamHandle:
         path = Path(tempfile.mkstemp(prefix="mock-sysmon-", suffix=".jsonl")[1])

@@ -39,6 +39,8 @@ class Settings:
     api_token: str | None
     default_metrics: tuple[str, ...]
     pymobiledevice3_python: str
+    adb_path: str | None = None
+    aapt2_path: str | None = None
 
     @classmethod
     def from_env(cls, base_dir: Path | None = None) -> "Settings":
@@ -75,8 +77,10 @@ class Settings:
             session_client_timeout_sec=int(os.getenv("CANARY_SESSION_CLIENT_TIMEOUT_SEC", "90")),
             session_client_check_sec=int(os.getenv("CANARY_SESSION_CLIENT_CHECK_SEC", "5")),
             api_token=api_token,
-            default_metrics=("cpu", "memory", "battery", "network", "fps"),
+            default_metrics=("cpu", "memory", "fps", "network", "energy"),
             pymobiledevice3_python=os.getenv("CANARY_PYTHON", sys.executable),
+            adb_path=os.getenv("CANARY_ADB_PATH") or None,
+            aapt2_path=os.getenv("CANARY_AAPT2_PATH") or None,
         )
         settings.ensure_directories()
         return settings

@@ -77,3 +77,13 @@ export function niceStep(range: number, targetTickCount = 5): number {
   if (residual <= 5) return 5 * magnitude;
   return 10 * magnitude;
 }
+
+/** Human-readable browser-local time; never changes the timestamp used by charts. */
+export function formatTimestamp(value: unknown, mode: 'datetime' | 'date' | 'time' = 'datetime'): string {
+  const timestamp = parseTimestamp(value);
+  if (timestamp === null) return '—';
+  const options: Intl.DateTimeFormatOptions = {};
+  if (mode !== 'time') Object.assign(options, {year:'numeric',month:'2-digit',day:'2-digit'});
+  if (mode !== 'date') Object.assign(options, {hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+  return new Intl.DateTimeFormat('zh-CN', options).format(timestamp);
+}

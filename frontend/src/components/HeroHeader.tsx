@@ -24,7 +24,7 @@ export function HeroHeader({
           采集方式 <strong id="adapter-mode">{state.adapter_mode}</strong>
         </p>
         <p>
-          设备隧道{" "}
+          iOS 设备隧道{" "}
           <strong id="tunneld-state">
             {state.tunneld_running ? "已启动" : "未启动"}
           </strong>
@@ -39,7 +39,7 @@ export function HeroHeader({
             disabled={busy || state.tunneld_running}
             onClick={onStartTunnel}
           >
-            {busy ? "正在启动…" : "启动设备隧道"}
+            {busy ? "正在启动…" : "启动 iOS 设备隧道"}
           </button>
         )}
       </div>

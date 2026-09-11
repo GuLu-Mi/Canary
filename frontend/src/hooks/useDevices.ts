@@ -4,7 +4,7 @@ import { apiClient, assertOk } from "../api/client";
 export function useDevices(enabled = true) {
   return useQuery({
     queryKey: ["devices"],
-    queryFn: async () => assertOk(await apiClient.GET("/api/devices")),
+    queryFn: async () => assertOk(await apiClient.GET("/api/devices", { params: { query: { refresh: true } } })),
     enabled,
   });
 }

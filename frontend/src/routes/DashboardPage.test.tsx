@@ -60,7 +60,7 @@ function mockDashboardApi({
   devices = [],
   bootstrapError = false,
   detailError = false,
-  apps = [],
+  apps = [{app_id:"com.example.app",name:"Example App"}],
   sessionDetail = sessionDetailFixture,
 }: {
   adapterMode?: string;
@@ -86,7 +86,7 @@ function mockDashboardApi({
         tunneld_running: tunneldRunning(),
         tunneld_command:
           "sudo /test/Canary/.venv/bin/python -m pymobiledevice3 remote tunneld",
-        default_metrics: ["cpu", "memory", "battery"],
+        default_metrics: ["cpu", "memory", "fps", "network", "energy"],
         session_heartbeat_interval_sec: 15,
       });
     }
@@ -122,10 +122,12 @@ function mockDashboardApi({
       });
     }
     if (url.pathname === "/api/devices") {
-      return jsonResponse(devices);
+      return jsonResponse({devices:devices.map(device=>({platform:"ios",state:"ready",...device})),providers:[]});
     }
+    if (url.pathname.endsWith("/capabilities")) return jsonResponse({device_id:"mock-device-1",app_id:"com.example.app",capabilities:["cpu","memory","fps","network","energy"].map(group=>({group,state:"available",definitions:[]})),processes:[]});
+    if (url.pathname.endsWith("/metadata")) return jsonResponse({app:apps[0],state:"ready"});
     if (url.pathname.includes("/apps")) {
-      return jsonResponse(apps);
+      return jsonResponse({apps,user_id:null});
     }
     return jsonResponse({});
   });
@@ -143,19 +145,102 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
+async function selectApp() {
+ fireEvent.click(await screen.findByRole("button",{name:"请选择应用"}));
+ fireEvent.click(await screen.findByRole("option",{name:/Example App/}));
+ await waitFor(()=>expect(screen.getByRole("checkbox",{name:"CPU"})).toBeChecked());
+}
+
 describe("DashboardPage", () => {
-  it("refreshes temperature availability while frequent websocket samples keep arriving", async () => {
+  it("lets Android users choose metrics immediately and starts without capability probing or preflight", async () => {
+    const fetchMock = mockDashboardApi({
+      devices: [{ device_id: "android-1", platform: "android", name: "Android A", os_version: "16" }],
+    });
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input) => {
+      const path = new URL((input as Request).url).pathname;
+      if (path.endsWith("/capabilities")) return jsonResponse({
+        device_id: "android-1", app_id: "com.example.app",
+        capabilities: ["cpu", "memory", "fps", "network"].map(group => ({
+          group, state: "unsupported", message: "Capability probe is unavailable", definitions: [],
+        })),
+      });
+      if (path.endsWith("/metadata")) return jsonResponse({ state: "pending", message: "Metadata still loading" });
+      return respond(input);
+    });
+    render(<DashboardPage />, { wrapper });
+    await screen.findByRole("button", { name: /Android A.*Android 16/ });
+    expect(screen.getAllByRole("checkbox").map(input => input.parentElement?.textContent)).toEqual([
+      "CPU", "内存", "屏幕帧率", "网络",
+    ]);
+    for (const name of ["CPU", "内存", "屏幕帧率", "网络"]) {
+      expect(screen.getByRole("checkbox", { name })).toBeEnabled();
+      expect(screen.getByRole("checkbox", { name })).toBeChecked();
+    }
+    fireEvent.click(screen.getByRole("checkbox", { name: "网络" }));
+    await selectApp();
+    expect(screen.getByRole("checkbox", { name: "网络" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "开始采集" })).toBeEnabled();
+    expect(screen.queryByText(/实验采集|采集进程|帧率来源|渲染图层|显示名称覆盖|Metadata still loading|Capability probe/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Android USB 调试/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("告警设置", { exact: true }));
+    fireEvent.change(screen.getByLabelText("CPU 告警阈值"), { target: { value: "70" } });
+    fireEvent.change(screen.getByLabelText("常驻内存告警阈值（MiB）"), { target: { value: "900" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
+    await screen.findByRole("button", { name: "停止采集" });
+    const requests = fetchMock.mock.calls.map(([input]) => input as Request);
+    expect(requests.some(request => /\/capabilities|\/preflight/.test(new URL(request.url).pathname))).toBe(false);
+    const created = requests.find(request => request.method === "POST" && new URL(request.url).pathname === "/api/sessions")!;
+    const payload = await created.clone().json();
+    expect(payload).toMatchObject({
+      groups: ["cpu", "memory", "fps"], app_id: "com.example.app",
+      thresholds: { android_cpu_usage: 70, android_rss_mib: 900 },
+    });
+    for (const field of ["process_pid", "layer_id", "source_choices", "experimental_metrics", "app_name_override"]) {
+      expect(payload).not.toHaveProperty(field);
+    }
+  });
+  it("offers and submits the five supported metrics in capture order", async () => {
+    const fetchMock = mockDashboardApi({
+      devices: [
+        { device_id: "mock-device-1", name: "Mock iPhone", os_version: "27.0" },
+      ],
+    });
+    render(<DashboardPage />, { wrapper });
+    await screen.findByRole("button", { name: /Mock iPhone/ });
+    const names = ["CPU", "内存", "屏幕帧率", "网络", "耗电"];
+    expect(
+      screen
+        .getAllByRole("checkbox")
+        .map((checkbox) => checkbox.parentElement?.textContent),
+    ).toEqual(names);
+    expect(screen.queryByText(/电池温度/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("告警设置", { exact: true }));
+    fireEvent.change(screen.getByLabelText("内存占用告警阈值（MB）"), { target: { value: "900" } });
+    await selectApp();
+    fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
+    await screen.findByRole("button", { name: "停止采集" });
+    const request = fetchMock.mock.calls
+      .map(([input]) => input as Request)
+      .find((request) => request.method === "POST")!;
+    expect(await request.clone().json()).toMatchObject({
+      groups: ["cpu", "memory", "fps", "network", "energy"],
+      thresholds: { phys_footprint_mb: 900 },
+      app_id: "com.example.app",
+    });
+  });
+  it("refreshes stream failure state while frequent websocket samples keep arriving", async () => {
     vi.useFakeTimers();
     window.history.replaceState(null, "", "/?session=session-1");
     const serverDetail = structuredClone(sessionDetailFixture);
     serverDetail.live = true;
     serverDetail.session.status = "running";
     serverDetail.session.ended_at = null;
-    serverDetail.metrics.battery_temp_c = [];
+    serverDetail.metrics.app_network_kbps = [];
     serverDetail.metric_states = {
-      battery_temp_c: {
+      app_network_kbps: {
         state: "waiting",
-        stream_name: "battery",
+        stream_name: "network",
         first_sample_ts: null,
         last_sample_ts: null,
         last_event_ts: null,
@@ -170,13 +255,13 @@ describe("DashboardPage", () => {
       screen.getByRole("heading", { name: "Baseline session" }),
     ).toBeVisible();
     fireEvent.change(screen.getByRole("combobox", { name: "图表视图" }), {
-      target: { value: "battery_temp_c" },
+      target: { value: "app_network_kbps" },
     });
-    expect(screen.getByText("等待数据")).toBeVisible();
-    serverDetail.metric_states.battery_temp_c = {
-      ...serverDetail.metric_states.battery_temp_c,
-      state: "unavailable",
-      message: "当前设备未提供实时电池温度，无法采集此指标。",
+    expect(document.querySelector('[data-metric="app_network_kbps"] .track-empty')).toHaveTextContent("正在准备采集");
+    serverDetail.metric_states.app_network_kbps = {
+      ...serverDetail.metric_states.app_network_kbps,
+      state: "failed",
+      message: "网络数据读取失败，请检查设备连接",
     };
     const socket = MockWebSocket.instances[0];
     for (let index = 0; index < 8; index++) {
@@ -188,6 +273,7 @@ describe("DashboardPage", () => {
               metric_name: "cpu_usage",
               value: 25,
               ts: "2026-05-19 12:02:00",
+              elapsed_sec: 120, window_sec: 1,
               unit: "%",
             }),
           }),
@@ -195,10 +281,74 @@ describe("DashboardPage", () => {
         await vi.advanceTimersByTimeAsync(500);
       });
     }
-    expect(
-      screen.getByText("当前设备未提供实时电池温度，无法采集此指标。"),
-    ).toBeVisible();
-    expect(screen.queryByText("等待数据")).not.toBeInTheDocument();
+    expect(document.querySelector('[data-metric="app_network_kbps"] .track-empty')).toHaveTextContent("网络数据读取失败，请检查设备连接");
+    expect(document.querySelector('[data-metric="app_network_kbps"] .track-empty')).not.toHaveTextContent("正在准备采集");
+  });
+  it("keeps searching feedback visible on every fast device refresh", async () => {
+    vi.useFakeTimers();
+    mockDashboardApi();
+    render(<DashboardPage />, { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      fireEvent.click(screen.getByRole("button", { name: "刷新设备 ↻" }));
+      expect(screen.getByRole("button", { name: "正在查找…" })).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(500));
+      expect(screen.getByRole("button", { name: "正在查找…" })).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(150));
+      expect(screen.getByRole("button", { name: "刷新设备 ↻" })).toBeEnabled();
+    }
+  });
+
+  it.each(["/api/devices", "/api/bootstrap"])(
+    "keeps searching until the slow %s request completes",
+    async (slowPath) => {
+      vi.useFakeTimers();
+      const fetchMock = mockDashboardApi();
+      render(<DashboardPage />, { wrapper });
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      const respond = fetchMock.getMockImplementation()!;
+      let finishRequest!: () => void;
+      const pending = new Promise<void>((resolve) => { finishRequest = resolve; });
+      fetchMock.mockImplementation(async (input) => {
+        const request = input instanceof Request ? input : new Request(input);
+        if (new URL(request.url).pathname === slowPath) await pending;
+        return respond(input);
+      });
+      fireEvent.click(screen.getByRole("button", { name: "刷新设备 ↻" }));
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(screen.getByRole("button", { name: "正在查找…" })).toBeDisabled();
+      await act(async () => {
+        finishRequest();
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(screen.getByRole("button", { name: "刷新设备 ↻" })).toBeEnabled();
+    },
+  );
+
+  it("shows refresh errors and releases the searching state for retry", async () => {
+    vi.useFakeTimers();
+    const fetchMock = mockDashboardApi();
+    render(<DashboardPage />, { wrapper });
+    await act(() => vi.advanceTimersByTimeAsync(100));
+    const respond = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input) => {
+      const request = input instanceof Request ? input : new Request(input);
+      return new URL(request.url).pathname === "/api/devices"
+        ? new Response(JSON.stringify({ detail: "设备连接失败" }), { status: 503 })
+        : respond(input);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "刷新设备 ↻" }));
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(screen.getByRole("button", { name: "正在查找…" })).toBeDisabled();
+    expect(screen.getByText("设备连接失败")).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    expect(screen.getByRole("button", { name: "刷新设备 ↻" })).toBeEnabled();
+    fetchMock.mockImplementation(respond);
+    fireEvent.click(screen.getByRole("button", { name: "刷新设备 ↻" }));
+    await act(() => vi.advanceTimersByTimeAsync(650));
+    expect(screen.queryByText("设备连接失败")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "刷新设备 ↻" })).toBeEnabled();
   });
   it("shows local capture without a node service", async () => {
     const fetchMock = mockDashboardApi();
@@ -252,7 +402,7 @@ describe("DashboardPage", () => {
       (await screen.findByRole("button", { name: "开始采集" })).closest("form"),
     ).not.toBeNull();
     expect(
-      screen.getByText("高级设置 · 告警阈值").closest("details"),
+      screen.getByText("告警设置").closest("details"),
     ).not.toHaveAttribute("open");
   });
 
@@ -262,31 +412,32 @@ describe("DashboardPage", () => {
     expect(
       await screen.findByRole("button", { name: "开始采集" }),
     ).toBeDisabled();
-    expect(screen.getByText("连接 iPhone 后刷新设备")).toBeInTheDocument();
+    expect(screen.getByText("连接设备后刷新")).toBeInTheDocument();
   });
 
   it("starts a session with the selected device and renders live detail controls", async () => {
     const fetchMock = mockDashboardApi({
       devices: [
         {
-          udid: "mock-device-1",
+          device_id: "mock-device-1",
           name: "Mock iPhone",
-          product_type: "iPhone",
-          product_version: "17.5",
+          model: "iPhone",
+          os_version: "17.5",
           connection_type: "USB",
         },
       ],
-      apps: [{ bundle_id: "com.example.app", name: "Example App" }],
+      apps: [{ app_id: "com.example.app", name: "Example App" }],
     });
 
     render(<DashboardPage />, { wrapper });
 
-    expect((await screen.findAllByText("Mock iPhone")).length).toBeGreaterThan(
+    expect((await screen.findAllByText(/Mock iPhone/)).length).toBeGreaterThan(
       0,
     );
     fireEvent.change(screen.getByPlaceholderText("例如：5.7版本"), {
       target: { value: "E2E Mock Session" },
     });
+    await selectApp();
     fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
 
     await screen.findByRole("button", { name: "停止采集" });
@@ -324,7 +475,7 @@ describe("DashboardPage", () => {
       adapterMode: "pymobiledevice3",
       tunneldRunning: () => running,
       devices: [
-        { udid: "iphone-1", name: "My iPhone", product_version: "17.5" },
+        { device_id: "iphone-1", name: "My iPhone", os_version: "17.5" },
       ],
     });
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -342,16 +493,18 @@ describe("DashboardPage", () => {
     await waitFor(() =>
       expect(screen.queryByText(command)).not.toBeInTheDocument(),
     );
+    await selectApp();
     expect(screen.getByRole("button", { name: "开始采集" })).toBeEnabled();
   });
 
   it("keeps a failed start in the form so instructions remain readable and retryable", async () => {
     mockDashboardApi({
-      devices: [{ udid: "mock-device-1", name: "Mock iPhone" }],
+      devices: [{ device_id: "mock-device-1", name: "Mock iPhone" }],
       startError: "请先启用设备开发者模式，再重试采集",
     });
     render(<DashboardPage />, { wrapper });
-    await screen.findByRole("button", { name: "Mock iPhone" });
+    await screen.findByRole("button", { name: /Mock iPhone/ });
+    await selectApp();
     fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
     const error = await screen.findByRole("alert");
     expect(error).toHaveTextContent("请先启用设备开发者模式，再重试采集");
@@ -378,6 +531,12 @@ describe("DashboardPage", () => {
     expect(
       screen.queryByPlaceholderText("例如：5.7版本"),
     ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "返回会话档案" })).toHaveAttribute(
+      "href",
+      "/reports",
+    );
+    expect(screen.getByText("测试 iPhone")).toBeInTheDocument();
+    expect(screen.getByText(/抖音/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "创建采集任务" }));
     expect(await screen.findByPlaceholderText("例如：5.7版本")).toBeVisible();
     expect(screen.queryByText("性能轨道")).not.toBeInTheDocument();
@@ -386,15 +545,111 @@ describe("DashboardPage", () => {
   it("keeps a stop control if the initial detail request fails after creation", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     mockDashboardApi({
-      devices: [{ udid: "mock-device-1", name: "Mock iPhone" }],
+      devices: [{ device_id: "mock-device-1", name: "Mock iPhone" }],
       detailError: true,
     });
     render(<DashboardPage />, { wrapper });
-    await screen.findByRole("button", { name: "Mock iPhone" });
+    await screen.findByRole("button", { name: /Mock iPhone/ });
+    await selectApp();
     fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "detail unavailable",
     );
     expect(screen.getByRole("button", { name: "停止采集" })).toBeEnabled();
   });
+});
+
+describe('Android device preparation', () => {
+ it('never requires iOS tunneld on Android 16 and restores the prompt after switching to iOS', async () => {
+  mockDashboardApi({adapterMode:'local',devices:[{device_id:'android-1',platform:'android',name:'Galaxy S25 Ultra',os_version:'16'},{device_id:'ios-1',platform:'ios',name:'My iPhone',os_version:'27'}]});
+  render(<DashboardPage/>,{wrapper});
+  expect(await screen.findByRole('button',{name:/Galaxy S25 Ultra.*Android 16/})).toBeVisible();
+  expect(screen.queryByText(/sudo \/test/)).not.toBeInTheDocument();
+  await selectApp();
+  fireEvent.click(screen.getByRole('button',{name:/Galaxy S25 Ultra.*Android 16/}));
+  fireEvent.click(screen.getByRole('option',{name:/My iPhone/}));
+  expect(await screen.findByText(/sudo \/test/)).toBeVisible();
+  expect(screen.getByRole('button',{name:'请选择应用'})).toBeVisible();
+  expect(screen.getByRole('checkbox',{name:'CPU'})).toBeChecked();
+  expect(screen.getByRole('checkbox',{name:'耗电'})).toBeChecked();
+ });
+ it('forces backend discovery on manual refresh', async () => {
+  const fetchMock=mockDashboardApi();
+  render(<DashboardPage/>,{wrapper});
+  const button=await screen.findByRole('button',{name:'刷新设备 ↻'});
+  fireEvent.click(button);
+  await waitFor(()=>expect(fetchMock.mock.calls.map(([input])=>new URL((input as Request).url)).filter(url=>url.pathname==='/api/devices').every(url=>url.searchParams.get('refresh')==='true')).toBe(true));
+ });
+});
+
+it('preserves metric choices across app changes and refresh without probing capabilities',async()=>{
+ const fetchMock=mockDashboardApi({
+   devices:[{device_id:'android-1',platform:'android',name:'Android A',os_version:'16'}],
+   apps:[{app_id:'com.example.app',name:'Example App'},{app_id:'com.example.other',name:'另一个应用'}],
+ });
+ render(<DashboardPage/>,{wrapper});
+ await screen.findByRole('button',{name:/Android A.*Android 16/});
+ await selectApp();
+ fireEvent.click(screen.getByRole('checkbox',{name:'网络'}));
+ fireEvent.click(screen.getByRole('button',{name:'Example App'}));
+ fireEvent.click(screen.getByRole('option',{name:/另一个应用/}));
+ expect(screen.getByRole('checkbox',{name:'网络'})).not.toBeChecked();
+ expect(screen.getByRole('button',{name:'开始采集'})).toBeEnabled();
+ fireEvent.click(screen.getByRole('button',{name:'刷新设备 ↻'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'刷新设备 ↻'})).toBeEnabled());
+ expect(screen.getByRole('checkbox',{name:'网络'})).not.toBeChecked();
+ expect(screen.getByRole('checkbox',{name:'CPU'})).toBeChecked();
+ expect(fetchMock.mock.calls.some(([input])=>/\/capabilities|\/preflight/.test(new URL((input as Request).url).pathname))).toBe(false);
+});
+
+it('updates app names in the dropdown without disturbing the selection or chosen metrics', async () => {
+ vi.useFakeTimers();
+ const fetchMock=mockDashboardApi({devices:[{device_id:'android-1',platform:'android',name:'Android A',os_version:'16'}]});
+ const respond=fetchMock.getMockImplementation()!;
+ let appRequests=0;
+ fetchMock.mockImplementation(async input=>{
+   if(new URL((input as Request).url).pathname==='/api/devices/android-1/apps') {
+     appRequests+=1;
+     return jsonResponse({apps:[{app_id:'com.example.app',name:appRequests===1 ? 'com.example.app' : '示例商城'}],names_loading:appRequests===1,user_id:0});
+   }
+   return respond(input);
+ });
+ render(<DashboardPage/>,{wrapper});
+ for (let step=0;step<4;step++) await act(()=>vi.advanceTimersByTimeAsync(20));
+ fireEvent.click(screen.getByRole('button',{name:'请选择应用'}));
+ const pendingApp = screen.getByRole('option',{name:/com.example.app/});
+ expect(pendingApp).toHaveTextContent('正在读取应用名');
+ expect(pendingApp).toBeEnabled();
+ fireEvent.click(pendingApp);
+ fireEvent.click(screen.getByRole('checkbox',{name:'网络'}));
+ await act(()=>vi.advanceTimersByTimeAsync(1500));
+ expect(screen.getByRole('button',{name:'示例商城'})).toBeVisible();
+ expect(screen.getByRole('checkbox',{name:'网络'})).not.toBeChecked();
+ expect(screen.getByRole('button',{name:'开始采集'})).toBeEnabled();
+ fireEvent.click(screen.getByRole('button',{name:'示例商城'}));
+ expect(screen.getByRole('option',{name:'示例商城 com.example.app'})).toBeVisible();
+});
+
+it('does not resume app lookups when a device refresh finishes after capture starts', async () => {
+ const fetchMock=mockDashboardApi({devices:[{device_id:'android-1',platform:'android',name:'Android A',os_version:'16'}]});
+ render(<DashboardPage/>,{wrapper});
+ await screen.findByRole('button',{name:/Android A.*Android 16/});
+ await selectApp();
+ const respond=fetchMock.getMockImplementation()!;
+ let finishDiscovery!: () => void;
+ const pendingDiscovery=new Promise<void>(resolve=>{finishDiscovery=resolve;});
+ fetchMock.mockImplementation(async input=>{
+   if(new URL((input as Request).url).pathname==='/api/devices') await pendingDiscovery;
+   return respond(input);
+ });
+ fireEvent.click(screen.getByRole('button',{name:'刷新设备 ↻'}));
+ fireEvent.click(screen.getByRole('button',{name:'开始采集'}));
+ await screen.findByRole('button',{name:'停止采集'});
+ const appRequests=()=>fetchMock.mock.calls.filter(([input])=>new URL((input as Request).url).pathname.endsWith('/apps')).length;
+ const before=appRequests();
+ await act(async()=>{
+   finishDiscovery();
+   await new Promise(resolve=>window.setTimeout(resolve,30));
+ });
+ expect(appRequests()).toBe(before);
 });

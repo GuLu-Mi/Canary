@@ -37,7 +37,7 @@ def parse_args() -> argparse.Namespace:
         subparser.add_argument("--output", type=Path, required=True)
 
     add_common(subparsers.add_parser("network", help="Stream app network throughput"))
-    add_common(subparsers.add_parser("graphics", help="Stream app FPS"))
+    add_common(subparsers.add_parser("graphics", help="Stream device graphics FPS"))
 
     return parser.parse_args()
 
@@ -235,6 +235,7 @@ async def stream_graphics_metrics(
     pid: int,
     output_path: Path,
 ) -> None:
+    """Graphics samples the device; pid tags the session, it does not filter frames."""
     async with DvtProvider(service_provider) as dvt, Graphics(dvt) as graphics:
         async for event in graphics:
             fps_value, source_key = extract_fps_value(event)

@@ -1,9 +1,8 @@
 import type { CompareResult, SessionSummary } from "../api/types";
-import { formatSummary } from "../lib/format";
+import { formatSummary, formatTimestamp } from "../lib/format";
 import {
-  CHART_DEFINITIONS,
   isHiddenMetric,
-  prettyMetricName,
+  metricPresentation,
 } from "../lib/metrics";
 import { statusLabel } from "../lib/status";
 
@@ -66,7 +65,7 @@ export function CompareConfigPanel({
               <option value="">选择已结束会话</option>
               {completed.map((session) => (
                 <option key={session.id} value={session.id}>
-                  {session.session_name} · {session.started_at} (
+                  {session.session_name} · {formatTimestamp(session.started_at)} (
                   {statusLabel(session.status)})
                 </option>
               ))}
@@ -107,18 +106,27 @@ export function CompareDetail({
         {emptyMessage || "选择两次已结束的采集，查看各项指标变化。"}
       </div>
     );
-  const order = ["cpu_usage", "phys_footprint_mb", "app_fps", "app_network_kbps", "resident_size_mb", "app_energy_impact", "battery_temp_c"];
-  const rank = (name: string) => order.includes(name) ? order.indexOf(name) : order.length;
+  const presentationFor = (name: string) => metricPresentation(name,
+    result.leftDefinitions?.find(def => def.metric_id === name) ?? result.rightDefinitions?.find(def => def.metric_id === name));
   const metrics = Object.entries(result.diff || {})
     .filter(([name]) => !isHiddenMetric(name))
-    .sort(([left], [right]) => rank(left) - rank(right));
+    .sort(([left], [right]) => presentationFor(left).order - presentationFor(right).order);
   return (
     <div id="compare-result" className="comparison">
       {!metrics.length ? (
         <div className="empty">没有可比较的指标</div>
       ) : (
         metrics.map(([name, item]) => {
-          const unit = CHART_DEFINITIONS[name]?.unit || "";
+          const presentation = presentationFor(name);
+          const leftDefinition = result.leftDefinitions?.find(def => def.metric_id === name);
+          const rightDefinition = result.rightDefinitions?.find(def => def.metric_id === name);
+          const leftPresentation = metricPresentation(name, leftDefinition ?? rightDefinition);
+          const rightPresentation = metricPresentation(name, rightDefinition ?? leftDefinition);
+          const title = leftDefinition && rightDefinition && leftPresentation.context !== rightPresentation.context
+            ? `${presentation.title}（A：${leftPresentation.context}；B：${rightPresentation.context}）`
+            : presentation.selectionTitle;
+          const unit = presentation.unit;
+          const comparable = item.comparable === true;
           const deltaUnit = name === "cpu_usage" ? " 个百分点" : unit;
           const extent = Math.max(
             Math.abs(finite(item.left_avg) ? item.left_avg : 0),
@@ -128,15 +136,15 @@ export function CompareDetail({
           return (
             <section className="compare-metric" key={name}>
               <div className="compare-metric-heading">
-                <h2>{prettyMetricName(name)}</h2>
+                <h2>{title}</h2>
                 <span>
-                  平均差异 <strong>{delta(item.avg_delta, deltaUnit)}</strong>
+                  {comparable ? <>平均差异 <strong>{delta(item.avg_delta, deltaUnit)}</strong></> : <strong>口径不同，分别查看</strong>}
                 </span>
               </div>
               <div className="paired-bars">
                 {[
-                  { label: "A", value: item.left_avg },
-                  { label: "B", value: item.right_avg },
+                  { label: "A", value: item.left_avg, unit: leftPresentation.unit },
+                  { label: "B", value: item.right_avg, unit: rightPresentation.unit },
                 ].map((side) => (
                   <div className="paired-row" key={side.label}>
                     <span>{side.label}</span>
@@ -152,12 +160,12 @@ export function CompareDetail({
                         <span className="muted">无采样数据</span>
                       )}
                     </div>
-                    <strong>{formatSummary(side.value, unit)}</strong>
+                    <strong>{formatSummary(side.value, side.unit)}</strong>
                   </div>
                 ))}
               </div>
               <p className="compare-peak">
-                峰值差异 <span>{delta(item.max_delta, deltaUnit)}</span>
+                {comparable ? <>峰值差异 <span>{delta(item.max_delta, deltaUnit)}</span></> : item.reason || "来源、平台或采集范围不同"}
               </p>
             </section>
           );

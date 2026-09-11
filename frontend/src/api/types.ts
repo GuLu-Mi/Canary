@@ -4,10 +4,17 @@ export type AppInfo = components["schemas"]["AppInfo"];
 export type DashboardState = components["schemas"]["DashboardState"];
 export type DeviceInfo = components["schemas"]["DeviceInfo"];
 export type SessionSummary = components["schemas"]["SessionSummary"];
-export type SessionCreateRequest =
-  components["schemas"]["SessionCreateRequest"];
+export type SessionCreateRequest = components["schemas"]["CaptureRequest"];
+
+export type MetricDefinition = components["schemas"]["MetricDefinition"];
+export type MetricCapability = components["schemas"]["MetricCapability"];
+export type CapabilityResponse = components["schemas"]["CapabilityResponse"];
 
 export interface MetricPoint {
+  elapsed_sec: number;
+  window_sec: number;
+  quality?: string;
+  source_epoch?: number;
   ts: string;
   value: number | null;
   unit?: string | null;
@@ -17,13 +24,8 @@ export interface MetricPoint {
 export interface MetricGap {
   start_ts: string;
   end_ts: string | null;
-  stream_name: "sysmon" | "network" | "graphics" | "energy" | "battery";
-  reason:
-    | "stream-interrupted"
-    | "pid-lost"
-    | "stream-failed"
-    | "temperature-unavailable"
-    | "diagnostics-error";
+  stream_name: string;
+  reason: string;
   message?: string | null;
 }
 
@@ -34,8 +36,8 @@ export interface MetricCollectionState {
     | "interrupted"
     | "failed"
     | "finished"
-    | "unavailable";
-  stream_name: "sysmon" | "network" | "graphics" | "energy" | "battery";
+    | "starting" | "switching" | "waiting_target" | "gap" | "unsupported" | "stopped";
+  stream_name: string;
   first_sample_ts: string | null;
   last_sample_ts: string | null;
   last_event_ts: string | null;
@@ -73,6 +75,6 @@ export type SessionDetail = Omit<
   alerts: AlertEntry[];
 };
 
-export type CompareResult = Omit<GeneratedCompareResult, "diff"> & {
-  diff: Record<string, Record<string, number | null>>;
+export type CompareResult = { leftDefinitions?: MetricDefinition[]; rightDefinitions?: MetricDefinition[] } & Omit<GeneratedCompareResult, "diff"> & {
+  diff: Record<string, components["schemas"]["CompareMetric"]>;
 };
