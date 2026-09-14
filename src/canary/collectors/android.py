@@ -3,15 +3,14 @@
 from __future__ import annotations
 import asyncio
 import time
-import re
 from ..schemas import CollectionSample, CollectionStateEvent
 from ..adapters.adb import checked
 from .clock import CollectionClock
 from .android_proc import (
+    AndroidProcessSnapshot,
+    build_process_snapshot_command,
+    parse_process_snapshot,
     parse_process_stat,
-    parse_total_cpu_ticks,
-    cpu_usage_percent,
-    parse_rss_kib,
     parse_pss_kib,
     parse_memory_breakdown,
 )
@@ -129,7 +128,10 @@ class AndroidCollector:
             except (RuntimeError, OSError, ValueError, IndexError) as exc:
                 message = str(exc)
                 if "android_cpu_usage" in ids:
+                    had_cpu_baseline = self._cpu_previous is not None
                     self._cpu_previous = None
+                    if had_cpu_baseline:
+                        self._advance_epoch({"android_cpu_usage"})
                 if any(x.startswith("android_uid_") for x in ids):
                     self._network_previous = None
                 if "采集目标身份已改变" in message:
@@ -195,58 +197,159 @@ class AndroidCollector:
             await self._refresh_target(ids)
         return bool(self._target.pid)
 
+    async def _read_process_snapshot(self, pid):
+        started = time.monotonic_ns()
+        result = await self.adb.shell(
+            self.serial,
+            build_process_snapshot_command(pid),
+            timeout_sec=4,
+            max_bytes=256 * 1024,
+        )
+        ended = time.monotonic_ns()
+        detail = (result.stdout + "\n" + result.stderr).strip()[:500]
+        transport_text = detail.lower()
+        if result.returncode or any(
+            marker in transport_text
+            for marker in (
+                "device offline",
+                "no devices",
+                "device not found",
+                "disconnected",
+                "unauthorized",
+                "can't find service",
+            )
+        ):
+            raise RuntimeError(detail or f"ADB command failed with exit code {result.returncode}")
+        return (
+            parse_process_snapshot(result.stdout),
+            (started + ended) // 2,
+            (ended - started) / 1_000_000_000,
+        )
+
+    async def _cpu_gap(self, reason, *, baseline=None, unsupported=False):
+        metric_id = "android_cpu_usage"
+        self._cpu_previous = baseline
+        self._advance_epoch({metric_id})
+        if unsupported:
+            self._cpu_disabled = True
+            await self._disable([metric_id], "CPU 计数不可读，其他指标继续采集")
+        else:
+            await self._state([metric_id], "gap", reason)
+
+    def _snapshot_cpu_error(self, snapshot: AndroidProcessSnapshot):
+        cpu_sections = {
+            "boot_id",
+            "uptime_before",
+            "total_stat_before",
+            "total_stat_after",
+            "uptime_after",
+        }
+        messages = "\n".join(
+            snapshot.section_errors.get(name, "") for name in cpu_sections
+        ).lower()
+        if any(word in messages for word in ("permission denied", "not permitted")):
+            return "permission"
+        if snapshot.boot_id is None:
+            return "cpu_boot_identity_missing"
+        if snapshot.uptime_before_ns is None or snapshot.uptime_after_ns is None:
+            return "cpu_uptime_unavailable"
+        if snapshot.total_before is None or snapshot.total_after is None:
+            return "cpu_counters_unavailable"
+        if snapshot.uptime_after_ns < snapshot.uptime_before_ns:
+            return "cpu_uptime_not_increasing"
+        if snapshot.total_after < snapshot.total_before:
+            return "cpu_counter_reset"
+        if snapshot.process_after.process_ticks < snapshot.process_before.process_ticks:
+            return "invalid_cpu_window"
+        interval_ns = self.plan.intervals_ms.get("cpu", 1000) * 1_000_000
+        skew_limit_ns = min(100_000_000, interval_ns // 10)
+        if snapshot.snapshot_span_ns + 20_000_000 > skew_limit_ns:
+            return "cpu_snapshot_skew"
+        return None
+
     async def _proc(self):
         ids = self._ids & {"android_cpu_usage", "android_rss_mib"}
         if not await self._process_ready(ids):
             return
         target = self._target
-        started = time.monotonic_ns()
+        snapshot, at, command_duration_sec = await self._read_process_snapshot(target.pid)
         try:
-            total = 0
-            if "android_cpu_usage" in ids and not self._cpu_disabled:
-                try:
-                    total = parse_total_cpu_ticks(await self._read(["cat", "/proc/stat"]))
-                except (RuntimeError, ValueError, OSError) as exc:
-                    self._cpu_previous = None
-                    self._cpu_disabled = any(word in str(exc).lower() for word in ("permission denied", "not permitted"))
-                    if self._cpu_disabled:
-                        self._disabled_ids.add("android_cpu_usage")
-                    await self._state(
-                        ["android_cpu_usage"], "unsupported" if self._cpu_disabled else "gap", "CPU 计数不可读，其他指标继续采集"
-                    )
-            before = parse_process_stat(await self._read(["cat", f"/proc/{target.pid}/stat"]))
-            status = await self._read(["cat", f"/proc/{target.pid}/status"])
-            after = parse_process_stat(await self._read(["cat", f"/proc/{target.pid}/stat"]))
-            uid = re.search(r"^Uid:\s*(\d+)", status, re.M)
-            if not uid or int(uid[1]) != target.uid:
-                raise ValueError("Process UID changed")
+            before = snapshot.process_before
+            after = snapshot.process_after
+            if before is None or after is None:
+                raise ValueError("Process exited or identity unavailable")
+            if before.pid != target.pid or after.pid != target.pid:
+                raise ValueError("Process identity changed")
+            if snapshot.uid != target.uid:
+                raise ValueError("Process identity changed: UID")
             if before.starttime != after.starttime or (target.starttime is not None and before.starttime != target.starttime):
                 raise ValueError("Process identity changed")
-        except (RuntimeError, ValueError, IndexError):
+        except (ValueError, IndexError):
             self._cpu_previous = None
+            if "android_cpu_usage" in ids:
+                self._advance_epoch({"android_cpu_usage"})
             await self._state(ids, "waiting_target", "应用进程已退出，正在等待重新打开")
             raise
-        ended = time.monotonic_ns()
-        at = (started + ended) // 2
         meta = {
             "pid": target.pid,
             "starttime": after.starttime,
-            "command_duration_sec": (ended - started) / 1e9,
+            "process_ticks": after.process_ticks,
+            "boot_id": snapshot.boot_id,
+            "command_duration_sec": command_duration_sec,
+            "device_uptime_ns": snapshot.uptime_midpoint_ns,
+            "total_ticks_twice": snapshot.total_twice,
+            "counter_uncertainty_ticks": snapshot.total_span,
         }
-        previous = self._cpu_previous
-        self._cpu_previous = (after, total, at) if total > 0 else None
-        if previous and total > 0 and "android_cpu_usage" in ids:
-            old, old_total, old_at = previous
-            value = (
-                cpu_usage_percent(after.process_ticks - old.process_ticks, total - old_total) if old.starttime == after.starttime else None
-            )
-            if value is None:
-                await self._state(ids, "gap", "invalid_cpu_window")
+        if "android_cpu_usage" in ids and not self._cpu_disabled:
+            cpu_error = self._snapshot_cpu_error(snapshot)
+            if cpu_error == "permission":
+                await self._cpu_gap(cpu_error, unsupported=True)
+            elif cpu_error is not None:
+                await self._cpu_gap(cpu_error)
             else:
-                await self._sample("android_cpu_usage", value, at, at - old_at, **meta)
-        rss = parse_rss_kib(status)
-        if rss is not None:
-            await self._sample("android_rss_mib", rss / 1024, at, ended - started, **meta)
+                previous = self._cpu_previous
+                if previous is None:
+                    self._cpu_previous = snapshot
+                else:
+                    previous_at = previous.uptime_midpoint_ns
+                    current_at = snapshot.uptime_midpoint_ns
+                    if previous.boot_id != snapshot.boot_id:
+                        await self._cpu_gap("device_rebooted", baseline=snapshot)
+                    elif previous.process_after.starttime != after.starttime:
+                        await self._cpu_gap("process_identity_changed", baseline=snapshot)
+                    elif current_at <= previous_at:
+                        await self._cpu_gap("cpu_uptime_not_increasing", baseline=snapshot)
+                    elif current_at - previous_at > max(
+                        5_000_000_000,
+                        self.plan.intervals_ms.get("cpu", 1000) * 3_000_000,
+                    ):
+                        await self._cpu_gap("cpu_window_stale", baseline=snapshot)
+                    else:
+                        total_delta_twice = snapshot.total_twice - previous.total_twice
+                        process_delta = after.process_ticks - previous.process_after.process_ticks
+                        if total_delta_twice <= 0:
+                            await self._cpu_gap("cpu_counter_reset", baseline=snapshot)
+                        elif (previous.total_span + snapshot.total_span) * 100 > total_delta_twice * 5:
+                            await self._cpu_gap("cpu_counter_uncertainty", baseline=snapshot)
+                        elif process_delta < 0 or process_delta * 2 > total_delta_twice:
+                            await self._cpu_gap("invalid_cpu_window", baseline=snapshot)
+                        else:
+                            self._cpu_previous = snapshot
+                            await self._sample(
+                                "android_cpu_usage",
+                                200.0 * process_delta / total_delta_twice,
+                                at,
+                                current_at - previous_at,
+                                **meta,
+                            )
+        if snapshot.rss_kib is not None:
+            await self._sample(
+                "android_rss_mib",
+                snapshot.rss_kib / 1024,
+                at,
+                int(command_duration_sec * 1_000_000_000),
+                **meta,
+            )
         elif "android_rss_mib" in ids:
             await self._state(["android_rss_mib"], "gap", "暂未读取到应用内存数据")
 

@@ -10,6 +10,7 @@ from .collectors.base import Collector
 from .collectors.clock import CollectionClock
 from .db import Database
 from .event_bus import EventBus
+from .metric_catalog import CPU_METRIC_IDS, is_valid_cpu_window
 from .reporting import ReportRenderer
 from .schemas import CapturePlan, CaptureRequest, CollectionSample, CollectionStateEvent
 from .settings import Settings
@@ -141,6 +142,10 @@ class SessionRunner:
             else:
                 if event.state != "collecting":
                     active.difference_update(event.metric_ids)
+                core_count = event.metadata.get("cpu_core_count")
+                if "cpu_usage" in event.metric_ids and type(core_count) is int and core_count > 0:
+                    self.db.update_device_cpu_core_count(self.plan.device.device_id, core_count)
+                    self.plan.device.cpu_core_count = core_count
                 if "pid" in event.metadata:
                     self.db.update_session_pid(self.session_id, event.metadata["pid"])
                 if event.reason:
@@ -153,6 +158,8 @@ class SessionRunner:
                 self.event_bus.publish(self.session_id, {"type": "metric.state", "session_id": self.session_id, **event.model_dump()})
 
     def _check_alert(self, sample):
+        if sample.metric_id in CPU_METRIC_IDS and not is_valid_cpu_window(sample.value, sample.window_sec, sample.quality):
+            return
         threshold = self.request.thresholds.get(sample.metric_id)
         if threshold is None or sample.value <= threshold:
             return

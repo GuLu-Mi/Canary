@@ -1,6 +1,7 @@
 from helpers import add_sample, create_test_session
 import asyncio
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,14 @@ from canary.settings import Settings
 from canary.utils import extract_app_energy_metric, extract_energy_gauge_key, utc_now
 
 
+def cpu_counter_payloads(payload):
+    return [{
+        **payload, "uniqueID": 1, "cpuTotalUser": round(payload["cpuUsage"] * index * 1e7),
+        "cpuTotalSystem": 0, "procAge": (10 + index) * 1_000_000_000,
+        "snapshot_sequence": index,
+    } for index in (1, 2)]
+
+
 class FailingThenWorkingSysmonStream(JsonlStreamHandle):
     def __init__(self, payloads: list[dict[str, Any]] | None = None, *, failure_output: str | None = None) -> None:
         self.payloads = payloads or []
@@ -29,7 +38,7 @@ class FailingThenWorkingSysmonStream(JsonlStreamHandle):
         if self.failure_output:
             return
         for payload in self.payloads:
-            yield payload
+            yield {**payload, "received_monotonic_ns": time.monotonic_ns()}
         await self._stop_event.wait()
 
     async def stop(self) -> None:
@@ -48,7 +57,7 @@ class EndingSysmonStream(JsonlStreamHandle):
 
     async def iter_objects(self):
         for payload in self.payloads:
-            yield payload
+            yield {**payload, "received_monotonic_ns": time.monotonic_ns()}
 
     async def stop(self) -> None:
         return
@@ -98,7 +107,7 @@ class FlakySysmonAdapter(BaseMobileAdapter):
             "memResidentSize": 180 * 1024 * 1024,
             "timestamp": utc_now().isoformat(),
         }
-        return FailingThenWorkingSysmonStream(payloads=[payload])
+        return FailingThenWorkingSysmonStream(payloads=cpu_counter_payloads(payload))
 
     async def start_energy_stream(self, device: DeviceInfo, pid: int) -> LineStreamHandle:
         return NoopLineStream()
@@ -127,8 +136,8 @@ class RecoveringAfterProgressSysmonAdapter(FlakySysmonAdapter):
             "timestamp": utc_now().isoformat(),
         }
         if self.sysmon_attempts == 1:
-            return EndingSysmonStream([payload])
-        return FailingThenWorkingSysmonStream(payloads=[payload])
+            return EndingSysmonStream(cpu_counter_payloads(payload))
+        return FailingThenWorkingSysmonStream(payloads=cpu_counter_payloads(payload))
 
 
 class AlwaysFailingSysmonAdapter(FlakySysmonAdapter):

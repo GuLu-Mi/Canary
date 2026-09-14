@@ -99,12 +99,6 @@ class IOSProvider:
         app = (await self.app_metadata(device, request.app_id)).app
         if request.app_name_override:
             app = app.model_copy(update={"name": request.app_name_override, "name_source": "override"})
-        if "cpu" in request.groups and not device.cpu_core_count:
-            try:
-                hardware = (await self.adapter.get_device_hardware_info(device)).get("hardware") or {}
-                device.cpu_core_count = hardware.get("numberOfPhysicalCpus") or hardware.get("numberOfCpus")
-            except Exception:
-                pass
         return CapturePlan(
             device=device,
             app=app,

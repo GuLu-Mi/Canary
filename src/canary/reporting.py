@@ -283,6 +283,7 @@ class ReportRenderer:
                             "android.connectivity.uid": "UID 计数",
                             "android.netd.uid": "UID 计数",
                             "instruments.sysmon": "Instruments",
+                            "instruments.sysmon.cpu_time": "Instruments",
                             "instruments.graphics": "Graphics",
                             "instruments.energy": "Energy",
                             "pcapd": "pcapd",

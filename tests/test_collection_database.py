@@ -35,7 +35,7 @@ def test_definition_snapshot_and_exact_sample_time_round_trip(tmp_path):
     assert rows[0]["ts"] == sample.ts
     assert rows[0]["elapsed_sec"] == 1
     assert rows[0]["source_epoch"] == 2
-    assert db.get_metric_definitions(session["id"])[0].source == "instruments.sysmon"
+    assert db.get_metric_definitions(session["id"])[0].source == "instruments.sysmon.cpu_time"
     db.delete_session(session["id"])
     assert db.get_metric_definitions(session["id"]) == []
 

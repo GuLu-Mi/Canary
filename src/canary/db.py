@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .metric_catalog import CPU_METRIC_IDS, is_valid_cpu_window
 from .schemas import DeviceInfo, CaptureRequest, CapturePlan, MetricDefinition, CollectionEvent, CollectionSample
 from .utils import beijing_now_text, dumps_json, loads_json, utc_now_iso
 
@@ -239,6 +240,13 @@ class Database:
                     device.cpu_core_count = self._conn.execute(
                         "SELECT cpu_core_count FROM devices WHERE device_id=?", (device.device_id,)
                     ).fetchone()[0]
+            self._conn.commit()
+
+    def update_device_cpu_core_count(self, device_id: str, core_count: int) -> None:
+        if type(core_count) is not int or core_count <= 0:
+            raise ValueError("CPU 核心数必须为正整数")
+        with self._lock:
+            self._conn.execute("UPDATE devices SET cpu_core_count=? WHERE device_id=?", (core_count, device_id))
             self._conn.commit()
 
     def list_known_devices(self) -> list[dict[str, Any]]:
@@ -701,6 +709,8 @@ class Database:
         result = {}
         for name, points in series.items():
             points = [p for p in points if p["value"] is not None and math.isfinite(p["value"])]
+            if name in CPU_METRIC_IDS:
+                points = [p for p in points if is_valid_cpu_window(p["value"], p["window_sec"], p["quality"])]
             if not points:
                 continue
             values = [p["value"] for p in points]

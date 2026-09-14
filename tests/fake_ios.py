@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import AsyncIterator
 
 from canary.adapters.base import BaseMobileAdapter, JsonlStreamHandle, LineStreamHandle
@@ -18,8 +19,18 @@ class FakeJsonlStream(JsonlStreamHandle):
         self.stopped = asyncio.Event()
 
     async def iter_objects(self) -> AsyncIterator[dict]:
+        sequence = 0
         while not self.stopped.is_set():
-            yield {**self.payload, "timestamp": utc_now().isoformat()}
+            sequence += 1
+            payload = {**self.payload, "timestamp": utc_now().isoformat()}
+            if "cpuUsage" in payload:
+                elapsed_ns = round(sequence * self.interval * 1e9)
+                payload.update(
+                    uniqueID=1, cpuTotalUser=round(payload["cpuUsage"] * elapsed_ns / 100),
+                    cpuTotalSystem=0, procAge=10_000_000_000 + elapsed_ns,
+                    snapshot_sequence=sequence, received_monotonic_ns=time.monotonic_ns(),
+                )
+            yield payload
             try:
                 await asyncio.wait_for(self.stopped.wait(), self.interval)
             except TimeoutError:

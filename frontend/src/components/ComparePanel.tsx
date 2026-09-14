@@ -127,7 +127,7 @@ export function CompareDetail({
             : presentation.selectionTitle;
           const unit = presentation.unit;
           const comparable = item.comparable === true;
-          const deltaUnit = name === "cpu_usage" ? " 个百分点" : unit;
+          const deltaUnit = name === "cpu_usage" || name === "android_cpu_usage" ? " 个百分点" : unit;
           const extent = Math.max(
             Math.abs(finite(item.left_avg) ? item.left_avg : 0),
             Math.abs(finite(item.right_avg) ? item.right_avg : 0),

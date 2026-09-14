@@ -92,7 +92,7 @@ def android_definitions(scope="main_process", network_source="android.netstats.u
             unit=r[3],
             scope=r[4],
             source=r[5],
-            semantics_version=1,
+            semantics_version=2 if r[0] == "android_cpu_usage" else 1,
             normalization=r[6],
             aggregation=r[7],
             order=r[8],

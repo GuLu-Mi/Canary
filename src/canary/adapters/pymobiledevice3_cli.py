@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -129,7 +130,19 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout_bytes, stderr_bytes = await asyncio.wait_for(process.communicate(), timeout=timeout)
+        try:
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(process.communicate(), timeout=timeout)
+        except BaseException:
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.terminate()
+            try:
+                await asyncio.wait_for(process.communicate(), timeout=1)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+                await process.communicate()
+            raise
         result = CommandResult(
             stdout=stdout_bytes.decode("utf-8", errors="replace"),
             stderr=stderr_bytes.decode("utf-8", errors="replace"),
@@ -191,7 +204,7 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
             *self._device_args(device, developer=True),
         ]
         try:
-            data = await self._run_json(command, timeout=30.0)
+            data = await self._run_json(command, timeout=10.0)
         except AdapterError:
             return {}
         return data if isinstance(data, dict) else {}
@@ -279,42 +292,15 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
         return SubprocessJsonlFileStream(process, output_path)
 
     async def start_sysmon_stream(self, device: DeviceInfo, pid: int, interval_ms: int) -> JsonlStreamHandle:
-        temp_file = Path(tempfile.mkstemp(prefix="ios-perf-sysmon-", suffix=".jsonl")[1])
-        command = self._base_command() + [
-            "developer",
-            "dvt",
-            "sysmon",
-            "process",
-            "monitor",
-            "process",
-            *self._device_args(device, developer=True),
-            "--filter",
-            f"pid={pid}",
-            "--choose",
-            "first",
-            "--interval",
-            str(interval_ms),
-            "--key",
-            "pid",
-            "--key",
-            "name",
-            "--key",
-            "cpuUsage",
-            "--key",
-            "physFootprint",
-            "--key",
-            "memResidentSize",
-            "--key",
-            "threadCount",
-            "--output",
-            str(temp_file),
-        ]
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-        return SubprocessJsonlFileStream(process, temp_file)
+        fd, filename = tempfile.mkstemp(prefix="ios-perf-sysmon-", suffix=".jsonl")
+        os.close(fd)
+        temp_file = Path(filename)
+        try:
+            command = self._metric_helper_command("sysmon", device, pid, temp_file) + ["--interval", str(interval_ms)]
+            return await self._spawn_metric_helper(command, temp_file)
+        except BaseException:
+            temp_file.unlink(missing_ok=True)
+            raise
 
     async def start_energy_stream(self, device: DeviceInfo, pid: int) -> SubprocessLineStream:
         command = self._base_command() + [

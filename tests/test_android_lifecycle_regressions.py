@@ -23,13 +23,30 @@ def process_stat(starttime=99):
     return "12 (app) " + " ".join(fields)
 
 
+def cpu_denied_snapshot():
+    sections = (
+        ("boot_id", 0, "boot-1"),
+        ("process_stat_before", 0, process_stat()),
+        ("process_status", 0, "Uid: 10001\nVmRSS: 153600 kB"),
+        ("uptime_before", 0, "1.00 0.00"),
+        ("total_stat_before", 1, "cat: /proc/stat: Permission denied"),
+        ("process_stat_after", 0, process_stat()),
+        ("total_stat_after", 1, "cat: /proc/stat: Permission denied"),
+        ("uptime_after", 0, "1.01 0.00"),
+    )
+    return "".join(
+        f"__CANARY_SECTION_BEGIN__ {name}\n{body}\n"
+        f"__CANARY_SECTION_RC__ {name} {rc}\n"
+        f"__CANARY_SECTION_END__ {name}\n"
+        for name, rc, body in sections
+    )
+
+
 @pytest.mark.asyncio
 async def test_rss_only_does_not_require_global_cpu_permission():
     class Adb:
         async def shell(self, serial, args, **kw):
-            if args == ["cat", "/proc/stat"]:
-                raise RuntimeError("Permission denied")
-            return CompletedAdbCommand("Uid: 10001\nVmRSS: 153600 kB" if args[-1].endswith("/status") else process_stat(), "", 0, 0)
+            return CompletedAdbCommand(cpu_denied_snapshot(), "", 0, 0)
 
     collector = AndroidCollector(plan_for("android_rss_mib"), Adb(), "serial")
     await collector._proc()
@@ -103,9 +120,7 @@ async def test_metadata_deadline_includes_waiting_for_label_lock(tmp_path):
 async def test_cpu_permission_loss_does_not_disable_selected_rss():
     class Adb:
         async def shell(self, serial, args, **kw):
-            if args == ["cat", "/proc/stat"]:
-                raise RuntimeError("Permission denied")
-            return CompletedAdbCommand("Uid: 10001\nVmRSS: 153600 kB" if args[-1].endswith("/status") else process_stat(), "", 0, 0)
+            return CompletedAdbCommand(cpu_denied_snapshot(), "", 0, 0)
 
     collector = AndroidCollector(plan_for("android_cpu_usage", "android_rss_mib"), Adb(), "serial")
     await collector._proc()

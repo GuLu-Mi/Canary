@@ -3,6 +3,10 @@ import {afterEach,expect,it} from 'vitest';
 import { androidScreenDefinition, androidDefinitions, iosDefinitions } from "../test/presentation-fixtures";
 import {CompareDetail} from './ComparePanel';
 afterEach(cleanup);
+it.each(['cpu_usage', 'android_cpu_usage'])('shows %s differences in percentage points', (metricId) => {
+ render(<CompareDetail result={{left:null,right:null,diff:{[metricId]:{comparable:true,left_avg:10,right_avg:20,avg_delta:10,max_delta:10}}}}/>);
+ expect(screen.getAllByText('+10.00 个百分点')).toHaveLength(2);
+});
 it('shows noncomparable metrics side by side without a misleading numeric delta',()=>{
  render(<CompareDetail result={{left:null,right:null,diff:{android_pss_mib:{comparable:false,reason:'iOS footprint 与 Android PSS 口径不同',left_avg:null,right_avg:0,avg_delta:90,max_delta:90}}}}/>);
  expect(screen.getByText('口径不同，分别查看')).toBeVisible();

@@ -33,7 +33,7 @@ uv run --extra device canary
 
 | 指标 | iOS | Android |
 | --- | --- | --- |
-| CPU 使用率 | 应用主进程，按整机 CPU 能力归一化 | 应用主进程，按整机 CPU 能力归一化 |
+| CPU 使用率 | 应用主进程占整机 CPU 时间的比例 | 应用主进程占整机 CPU 时间的比例 |
 | 内存占用 | Footprint，MB | PSS，MiB |
 | 常驻内存 | RSS，MB | RSS，MiB |
 | 屏幕帧率 | 设备屏幕，Instruments Graphics | 设备屏幕，SurfaceFlinger FrameTimeline |

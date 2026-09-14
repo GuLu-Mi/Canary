@@ -17,6 +17,7 @@ from ..utils import (
     try_parse_python_literal_fragment,
 )
 from .clock import CollectionClock
+from .ios_cpu import compute_ios_cpu_window, parse_ios_cpu_counters
 
 
 class IOSCollector:
@@ -45,7 +46,12 @@ class IOSCollector:
         self._app_energy_bucket_key = None
         self._app_energy_bucket_max = 0.0
         self._app_energy_bucket_payload = None
-        self._core_checked = False
+        self._cpu_previous = None
+        self._cpu_sequence = 0
+        self._cpu_problem = None
+        self._cpu_missing_fields = 0
+        self._cpu_core_task = None
+        self._sysmon_opened = False
 
     def _ids(self, stream: str) -> list[str]:
         groups = {"sysmon": {"cpu", "memory"}, "network": {"network"}, "graphics": {"fps"}, "energy": {"energy"}}
@@ -61,6 +67,8 @@ class IOSCollector:
         if state in {"gap", "waiting_target", "unsupported"}:
             self._last_sample_ns.pop(metric_id, None)
             self._metric_epochs[metric_id] += 1
+            if metric_id == "cpu_usage":
+                self._cpu_previous = None
         ts, elapsed, _ = self.clock.stamp()
         await self._enqueue(
             CollectionStateEvent(
@@ -75,11 +83,15 @@ class IOSCollector:
         )
 
     async def _state(self, stream: str, state: str, reason: str | None = None, **metadata) -> None:
+        if stream in {"sysmon", "all"} and state in {"gap", "waiting_target", "unsupported"}:
+            self._cpu_sequence = 0
         for name in self._ids(stream):
             await self._metric_state(name, state, reason, pid=self.pid, stream=stream, **metadata)
 
     async def events(self) -> AsyncIterator[CollectionEvent]:
         try:
+            if "cpu" in self.groups:
+                self._cpu_core_task = asyncio.create_task(self._ensure_cpu_core_count())
             await self._start_streams()
             self.tasks["pid_watch"] = asyncio.create_task(self._pid_watch())
             while not self._cleanup_complete.is_set() or not self.queue.empty():
@@ -107,6 +119,11 @@ class IOSCollector:
 
     async def _open(self, stream: str) -> StreamHandle:
         if stream == "sysmon":
+            if self._sysmon_opened:
+                resolved = await self.adapter.get_process_pid(self.device, self.plan.app.app_id)
+                if resolved != self.pid:
+                    raise RuntimeError("Target application PID changed; waiting for target refresh")
+            self._sysmon_opened = True
             return await self.adapter.start_sysmon_stream(self.device, self.pid, self.settings.sysmon_interval_ms)
         if stream == "network":
             return await self.adapter.start_network_stream(self.device, self.pid)
@@ -123,6 +140,9 @@ class IOSCollector:
             try:
                 await self._state(stream, "starting")
                 handle = await self._open(stream)
+                if stream == "sysmon":
+                    self._cpu_previous = None
+                    self._cpu_sequence = 0
                 self.handles[stream] = handle
                 iterator = handle.iter_lines() if stream == "energy" else handle.iter_objects()
                 async for raw in iterator:
@@ -165,17 +185,8 @@ class IOSCollector:
 
     async def _parse(self, stream: str, payload: dict[str, Any]) -> None:
         if stream == "sysmon":
-            if not self.device.cpu_core_count and not self._core_checked and "cpu" in self.groups:
-                self._core_checked = True
-                with contextlib.suppress(Exception):
-                    hardware = (await self.adapter.get_device_hardware_info(self.device)).get("hardware") or {}
-                    self.device.cpu_core_count = hardware.get("numberOfPhysicalCpus") or hardware.get("numberOfCpus")
-            raw_cpu = payload.get("cpuUsage")
-            if raw_cpu is not None and self.device.cpu_core_count:
-                value = float(raw_cpu) / self.device.cpu_core_count
-                await self._emit_metric("cpu_usage", value if 0 <= value <= 100 else None, "%", {"rawCpuUsage": raw_cpu})
-            elif "cpu" in self.groups:
-                await self._metric_state("cpu_usage", "gap", "CPU 核心数或 CPU 数据不可读")
+            if "cpu" in self.groups:
+                await self._parse_cpu(payload)
             await self._emit_metric("phys_footprint_mb", mb_from_bytes(payload.get("physFootprint")), "MB", {})
             await self._emit_metric("resident_size_mb", mb_from_bytes(payload.get("memResidentSize")), "MB", {})
         elif stream == "network":
@@ -183,12 +194,98 @@ class IOSCollector:
         elif stream == "graphics":
             await self._emit_metric("app_fps", payload.get("app_fps"), "FPS", {"coverage": "device_graphics"})
 
-    async def _emit_metric(self, metric_name, value, unit, payload, *, scope="process") -> None:
+    async def _cpu_gap(self, reason, *, state="gap", **metadata):
+        self._cpu_previous = None
+        problem = (state, reason)
+        if self._cpu_problem != problem:
+            self._cpu_problem = problem
+            await self._metric_state("cpu_usage", state, reason, **metadata)
+
+    async def _wait_for_cpu_retry(self, delay):
+        try:
+            await asyncio.wait_for(self.stop_event.wait(), delay)
+        except TimeoutError:
+            pass
+
+    async def _ensure_cpu_core_count(self):
+        if type(self.device.cpu_core_count) is int and self.device.cpu_core_count > 0:
+            return
+        await self._metric_state("cpu_usage", "starting", "正在读取 CPU 核心数")
+        delays = (1, 2, 5, 10, 30)
+        attempt = 0
+        while not self.stop_event.is_set():
+            try:
+                info = await self.adapter.get_device_hardware_info(self.device)
+                hardware = info.get("hardware") or {}
+                cores = next((hardware.get(key) for key in ("numberOfPhysicalCpus", "numberOfCpus")
+                              if type(hardware.get(key)) is int and hardware[key] > 0), None)
+                if cores is not None and not self.stop_event.is_set():
+                    self.device.cpu_core_count = cores
+                    self._cpu_previous = None
+                    self._cpu_sequence = 0
+                    self._cpu_problem = None
+                    await self._metric_state("cpu_usage", "starting", "CPU 核心数已读取，正在建立采样基线", cpu_core_count=cores)
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            delay = delays[min(attempt, len(delays) - 1)]
+            await self._cpu_gap(
+                "CPU 核心数暂不可读，正在重试", retry_count=attempt + 1, next_retry_sec=delay,
+                next_retry_monotonic_ns=time.monotonic_ns() + delay * 1_000_000_000,
+            )
+            await self._wait_for_cpu_retry(delay)
+            attempt += 1
+
+    async def _parse_cpu(self, payload):
+        cores = self.device.cpu_core_count
+        if type(cores) is not int or cores <= 0:
+            # The independent hardware task owns retry state and timing metadata.
+            self._cpu_previous = None
+            return
+        sequence = payload.get("snapshot_sequence")
+        at = payload.get("received_monotonic_ns")
+        if type(sequence) is not int or sequence <= self._cpu_sequence or type(at) is not int or at < self.clock.start_monotonic_ns:
+            await self._cpu_gap("cpu_record_invalid")
+            return
+        if self._cpu_sequence and sequence != self._cpu_sequence + 1:
+            await self._cpu_gap("cpu_record_missing")
+        self._cpu_sequence = sequence
+        try:
+            current = parse_ios_cpu_counters(payload)
+            if current.pid != self.pid:
+                raise ValueError("cpu_identity_changed")
+        except ValueError as exc:
+            self._cpu_missing_fields += 1
+            await self._cpu_gap(str(exc), state="unsupported" if self._cpu_missing_fields >= 3 else "gap")
+            return
+        self._cpu_missing_fields = 0
+        previous = self._cpu_previous
+        self._cpu_previous = current
+        if previous is None:
+            return
+        try:
+            window = compute_ios_cpu_window(
+                previous, current, cores, max(5_000_000_000, self.settings.sysmon_interval_ms * 3_000_000),
+            )
+        except ValueError as exc:
+            await self._cpu_gap(str(exc))
+            return
+        self._cpu_problem = None
+        await self._emit_metric("cpu_usage", window.value, "%", {
+            "rawCpuUsage": payload.get("cpuUsage"), "cpu_core_count": cores,
+            "cpuTotalUser": current.user_ns, "cpuTotalSystem": current.system_ns,
+            "procAge": current.age_ns, "process_identity": current.identity,
+            "clock_alignment": "host_receive", "snapshot_sequence": sequence,
+        }, at_monotonic_ns=at, window_ns=window.window_ns)
+
+    async def _emit_metric(self, metric_name, value, unit, payload, *, scope="process", at_monotonic_ns=None, window_ns=None) -> None:
         if metric_name not in self.definitions or self.pid is None:
             return
-        now = time.monotonic_ns()
+        now = time.monotonic_ns() if at_monotonic_ns is None else at_monotonic_ns
         previous = self._last_sample_ns.get(metric_name, now)
-        ts, elapsed, window = self.clock.stamp(now, now - previous)
+        ts, elapsed, window = self.clock.stamp(now, now - previous if window_ns is None else window_ns)
         if value is None or not math.isfinite(float(value)) or value < 0:
             await self._metric_state(metric_name, "gap", "指标没有有效数据")
             self._last_sample_ns.pop(metric_name, None)
@@ -245,6 +342,11 @@ class IOSCollector:
     async def stop(self) -> None:
         async with self._stop_lock:
             self.stop_event.set()
+            if self._cpu_core_task is not None:
+                self._cpu_core_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await self._cpu_core_task
+                self._cpu_core_task = None
             watch = self.tasks.pop("pid_watch", None)
             if watch:
                 watch.cancel()

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -11,10 +12,12 @@ from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.lockdown_service_provider import LockdownServiceProvider
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.graphics import Graphics
+from pymobiledevice3.services.dvt.instruments.sysmontap import Sysmontap
 from pymobiledevice3.services.pcapd import PcapdService
 from pymobiledevice3.tunneld.api import TUNNELD_DEFAULT_ADDRESS, get_tunneld_devices
 
 from .utils import utc_now_iso
+from .collectors.ios_cpu import process_identity
 
 
 FPS_EXACT_KEYS = {
@@ -38,6 +41,9 @@ def parse_args() -> argparse.Namespace:
 
     add_common(subparsers.add_parser("network", help="Stream app network throughput"))
     add_common(subparsers.add_parser("graphics", help="Stream device graphics FPS"))
+    sysmon = subparsers.add_parser("sysmon", help="Stream process CPU counters and memory")
+    add_common(sysmon)
+    sysmon.add_argument("--interval", type=int, default=1000)
 
     return parser.parse_args()
 
@@ -252,6 +258,39 @@ async def stream_graphics_metrics(
             )
 
 
+async def stream_sysmon_metrics(service_provider, pid: int, output_path: Path, *, interval_ms: int) -> None:
+    if pid <= 0 or interval_ms <= 0:
+        raise ValueError("Positive process ID and sample interval required")
+    fields = (
+        "pid", "name", "uniqueID", "startAbsTime", "cpuTotalUser", "cpuTotalSystem",
+        "procAge", "cpuUsage", "physFootprint", "memResidentSize", "threadCount",
+    )
+    identity = None
+    sequence = 0
+    async with DvtProvider(service_provider) as dvt:
+        async with await Sysmontap.create(dvt, interval=interval_ms) as sysmon:
+            async for processes in sysmon.iter_processes():
+                received = time.monotonic_ns()
+                matches = [row for row in processes if row.get("pid") == pid]
+                if len(matches) != 1:
+                    raise RuntimeError("Target process missing or ambiguous")
+                process = matches[0]
+                try:
+                    current_identity = process_identity(process)
+                except ValueError:
+                    current_identity = None
+                if identity is not None and current_identity is not None and current_identity != identity:
+                    raise RuntimeError("Target process identity changed")
+                if current_identity is not None:
+                    identity = current_identity
+                sequence += 1
+                write_json_line(output_path, {
+                    **{key: process[key] for key in fields if key in process},
+                    "received_monotonic_ns": received,
+                    "snapshot_sequence": sequence,
+                })
+
+
 async def async_main(args: argparse.Namespace) -> int:
     if args.command == "network":
         await stream_network_metrics(args.selector, args.device, args.pid, args.output)
@@ -261,6 +300,8 @@ async def async_main(args: argparse.Namespace) -> int:
     try:
         if args.command == "graphics":
             await stream_graphics_metrics(service_provider, args.pid, args.output)
+        elif args.command == "sysmon":
+            await stream_sysmon_metrics(service_provider, args.pid, args.output, interval_ms=args.interval)
         else:
             raise RuntimeError(f"Unsupported command: {args.command}")
     finally:

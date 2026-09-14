@@ -1,6 +1,7 @@
 """Strict parsers for per-process Android counters; all memory input is KiB."""
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 import re
 
 
@@ -9,6 +10,161 @@ class ProcessCounters:
     pid: int
     starttime: int
     process_ticks: int
+
+
+SNAPSHOT_SECTIONS = (
+    "boot_id",
+    "process_stat_before",
+    "process_status",
+    "uptime_before",
+    "total_stat_before",
+    "process_stat_after",
+    "total_stat_after",
+    "uptime_after",
+)
+
+
+@dataclass(frozen=True)
+class AndroidProcessSnapshot:
+    boot_id: str | None
+    process_before: ProcessCounters | None
+    process_after: ProcessCounters | None
+    uid: int | None
+    rss_kib: int | None
+    uptime_before_ns: int | None
+    uptime_after_ns: int | None
+    total_before: int | None
+    total_after: int | None
+    section_returncodes: dict[str, int]
+    section_errors: dict[str, str]
+
+    @property
+    def uptime_midpoint_ns(self) -> int | None:
+        if self.uptime_before_ns is None or self.uptime_after_ns is None:
+            return None
+        return (self.uptime_before_ns + self.uptime_after_ns) // 2
+
+    @property
+    def snapshot_span_ns(self) -> int | None:
+        if self.uptime_before_ns is None or self.uptime_after_ns is None:
+            return None
+        return self.uptime_after_ns - self.uptime_before_ns
+
+    @property
+    def total_twice(self) -> int | None:
+        if self.total_before is None or self.total_after is None:
+            return None
+        return self.total_before + self.total_after
+
+    @property
+    def total_span(self) -> int | None:
+        if self.total_before is None or self.total_after is None:
+            return None
+        return self.total_after - self.total_before
+
+
+def build_process_snapshot_command(pid: int) -> list[str]:
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        raise ValueError("PID must be a positive integer")
+    paths = {
+        "boot_id": "/proc/sys/kernel/random/boot_id",
+        "process_stat_before": f"/proc/{pid}/stat",
+        "process_status": f"/proc/{pid}/status",
+        "uptime_before": "/proc/uptime",
+        "total_stat_before": "/proc/stat",
+        "process_stat_after": f"/proc/{pid}/stat",
+        "total_stat_after": "/proc/stat",
+        "uptime_after": "/proc/uptime",
+    }
+    blocks = []
+    for name in SNAPSHOT_SECTIONS:
+        blocks.append(
+            f"printf '%s\\n' '__CANARY_SECTION_BEGIN__ {name}'\n"
+            f"cat {paths[name]} 2>&1\n"
+            "canary_rc=$?\n"
+            f"printf '\\n__CANARY_SECTION_RC__ {name} %s\\n' \"$canary_rc\"\n"
+            f"printf '%s\\n' '__CANARY_SECTION_END__ {name}'"
+        )
+    return ["sh", "-c", "\n".join(blocks)]
+
+
+def _parse_snapshot_sections(stdout: str) -> tuple[dict[str, str], dict[str, int]]:
+    lines = stdout.splitlines()
+    bodies: dict[str, str] = {}
+    returncodes: dict[str, int] = {}
+    index = 0
+    for name in SNAPSHOT_SECTIONS:
+        begin = f"__CANARY_SECTION_BEGIN__ {name}"
+        if index >= len(lines) or lines[index] != begin:
+            raise ValueError(f"Invalid process snapshot protocol: missing {begin}")
+        index += 1
+        body = []
+        rc_prefix = f"__CANARY_SECTION_RC__ {name} "
+        while index < len(lines) and not lines[index].startswith(rc_prefix):
+            body.append(lines[index])
+            index += 1
+        if index >= len(lines):
+            raise ValueError(f"Invalid process snapshot protocol: missing return code for {name}")
+        rc_text = lines[index][len(rc_prefix) :]
+        if not re.fullmatch(r"\d+", rc_text):
+            raise ValueError(f"Invalid process snapshot protocol: invalid return code for {name}")
+        index += 1
+        end = f"__CANARY_SECTION_END__ {name}"
+        if index >= len(lines) or lines[index] != end:
+            raise ValueError(f"Invalid process snapshot protocol: missing {end}")
+        index += 1
+        bodies[name] = "\n".join(body).strip()
+        returncodes[name] = int(rc_text)
+    if any(line.strip() for line in lines[index:]):
+        raise ValueError("Invalid process snapshot protocol: trailing output")
+    return bodies, returncodes
+
+
+def _uptime_ns(text: str) -> int:
+    try:
+        value = Decimal(text.split()[0])
+    except (IndexError, InvalidOperation) as exc:
+        raise ValueError("Invalid device uptime") from exc
+    if not value.is_finite() or value < 0:
+        raise ValueError("Invalid device uptime")
+    return int(value * 1_000_000_000)
+
+
+def parse_process_snapshot(stdout: str) -> AndroidProcessSnapshot:
+    bodies, returncodes = _parse_snapshot_sections(stdout)
+    errors = {
+        name: bodies[name]
+        for name, returncode in returncodes.items()
+        if returncode != 0
+    }
+
+    def parsed(name, parser):
+        if returncodes[name] != 0:
+            return None
+        try:
+            return parser(bodies[name])
+        except (ValueError, IndexError) as exc:
+            errors[name] = str(exc)
+            return None
+
+    status = bodies["process_status"] if returncodes["process_status"] == 0 else ""
+    uid_match = re.search(r"^Uid:\s*(\d+)", status, re.M)
+    boot_id = bodies["boot_id"].strip() if returncodes["boot_id"] == 0 else ""
+    if not boot_id and returncodes["boot_id"] == 0:
+        errors["boot_id"] = "Missing device boot identity"
+    return AndroidProcessSnapshot(
+        boot_id=boot_id or None,
+        process_before=parsed("process_stat_before", parse_process_stat),
+        process_after=parsed("process_stat_after", parse_process_stat),
+        uid=int(uid_match[1]) if uid_match else None,
+        rss_kib=parse_rss_kib(status),
+        uptime_before_ns=parsed("uptime_before", _uptime_ns),
+        uptime_after_ns=parsed("uptime_after", _uptime_ns),
+        total_before=parsed("total_stat_before", parse_total_cpu_ticks),
+        total_after=parsed("total_stat_after", parse_total_cpu_ticks),
+        section_returncodes=returncodes,
+        section_errors=errors,
+    )
 
 
 def parse_process_stat(text: str) -> ProcessCounters:
