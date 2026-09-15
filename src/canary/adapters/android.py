@@ -104,6 +104,36 @@ def android_definitions(scope="main_process", network_source="android.netstats.u
 class AndroidProvider:
     platform = "android"
 
+    async def foreground_app(self, device):
+        from .android_foreground import foreground_activity
+        from .base import ForegroundAppError
+
+        serial = self.serial_for(device)
+        activity = checked(await self.adb.shell(serial, ["dumpsys", "activity", "activities"]))
+        target = foreground_activity(activity)
+        if target is None:
+            target = foreground_activity(checked(await self.adb.shell(serial, ["dumpsys", "window"])))
+        if target is None:
+            raise ForegroundAppError("not_found", "no_foreground_app", "未检测到前台应用，请在手机上打开目标应用后重试")
+        package, user = target
+        listing = await self.list_apps(device)
+        if user != listing.user_id:
+            raise ForegroundAppError("unsupported", "profile_not_supported", "当前应用属于其他 Android 用户或工作资料，暂不支持采集")
+        if package in {"com.android.systemui", "com.android.permissioncontroller", "com.google.android.permissioncontroller"}:
+            raise ForegroundAppError("needs_action", "system_interface", "请关闭系统界面并打开目标应用后重试")
+        home = checked(await self.adb.shell(serial, [
+            "cmd", "package", "resolve-activity", "--brief", "--user", str(user),
+            "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME",
+        ]))
+        home_packages = {line.strip().split("/", 1)[0] for line in home.splitlines() if "/" in line}
+        if package in home_packages:
+            raise ForegroundAppError("not_found", "home_screen", "当前显示的是手机桌面，请打开目标应用后重试")
+        app = next((app for app in listing.apps if app.app_id == package), None)
+        if app is None:
+            raise ForegroundAppError("needs_action", "app_identity_changed", "应用身份已变化，请重新检测")
+        await self._validate_app_identity(device, app)
+        return app
+
     def __init__(self, settings, adb: AdbClient | None = None):
         self.settings = settings
         self.adb = adb or AdbClient(discover_tool("adb", getattr(settings, "adb_path", None)))

@@ -23,7 +23,7 @@ from .ios_cpu import compute_ios_cpu_window, parse_ios_cpu_counters
 class IOSCollector:
     """Own Instruments streams and recovery; persistence belongs to the runner."""
 
-    PROCESS_STREAM_RETRY_LIMIT = 3
+    PROCESS_STREAM_RETRY_DELAYS = (0.4, 0.8, 1.5, 5, 10, 30)
 
     def __init__(self, plan: CapturePlan, adapter: BaseMobileAdapter, settings: Settings):
         self.plan, self.adapter, self.settings = plan, adapter, settings
@@ -133,10 +133,8 @@ class IOSCollector:
 
     async def _stream_loop(self, stream: str, epoch: int) -> None:
         failures = 0
-        interrupted = False
         while not self.stop_event.is_set() and self.pid and epoch == self._epoch:
             handle = None
-            produced = False
             try:
                 await self._state(stream, "starting")
                 handle = await self._open(stream)
@@ -153,46 +151,60 @@ class IOSCollector:
                         if payload is None:
                             continue
                         value, key = extract_app_energy_metric(payload)
-                        if value is None:
+                        if value is None or not math.isfinite(float(value)):
                             continue
                         await self._record_app_energy_sample(max(float(value), 0), extract_energy_gauge_key(payload), payload, key)
+                        valid = True
                     else:
-                        await self._parse(stream, raw)
-                    produced = True
-                    failures = 0
+                        valid = await self._parse(stream, raw)
+                    if valid:
+                        failures = 0
                 if self.stop_event.is_set() or epoch != self._epoch:
                     break
                 raise RuntimeError(f"{stream} stream ended unexpectedly")
             except asyncio.CancelledError:
                 raise
+            except NotImplementedError as exc:
+                await self._state(stream, "unsupported", f"{stream} 采集不可用: {exc}")
+                return
             except Exception as exc:
                 failures += 1
-                interrupted = interrupted or produced
-                if failures > self.PROCESS_STREAM_RETRY_LIMIT:
-                    await self._state(stream, "unsupported", f"{stream} 采集失败: {exc}")
-                    return
+                delay = self.PROCESS_STREAM_RETRY_DELAYS[min(failures - 1, len(self.PROCESS_STREAM_RETRY_DELAYS) - 1)]
+                if stream == "energy":
+                    await self._flush_pending_app_energy()
                 await self._state(
                     stream,
-                    "gap" if interrupted else "starting",
-                    f"{stream}: {exc}; retrying ({failures}/{self.PROCESS_STREAM_RETRY_LIMIT})",
+                    "gap",
+                    f"{stream}: {exc}; retrying in {delay:g}s (attempt {failures})",
+                    retry_count=failures,
+                    next_retry_sec=delay,
+                    next_retry_monotonic_ns=time.monotonic_ns() + round(delay * 1_000_000_000),
                 )
             finally:
                 if handle:
                     with contextlib.suppress(Exception):
                         await asyncio.wait_for(handle.stop(), 2)
                 self.handles.pop(stream, None)
-            await asyncio.sleep(min(0.4 * failures, 1.5))
+            await self._wait_for_stream_retry(delay)
 
-    async def _parse(self, stream: str, payload: dict[str, Any]) -> None:
+    async def _wait_for_stream_retry(self, delay):
+        try:
+            await asyncio.wait_for(self.stop_event.wait(), delay)
+        except TimeoutError:
+            pass
+
+    async def _parse(self, stream: str, payload: dict[str, Any]) -> bool:
+        produced = False
         if stream == "sysmon":
             if "cpu" in self.groups:
-                await self._parse_cpu(payload)
-            await self._emit_metric("phys_footprint_mb", mb_from_bytes(payload.get("physFootprint")), "MB", {})
-            await self._emit_metric("resident_size_mb", mb_from_bytes(payload.get("memResidentSize")), "MB", {})
+                produced = await self._parse_cpu(payload)
+            produced = await self._emit_metric("phys_footprint_mb", mb_from_bytes(payload.get("physFootprint")), "MiB", {}) or produced
+            produced = await self._emit_metric("resident_size_mb", mb_from_bytes(payload.get("memResidentSize")), "MiB", {}) or produced
         elif stream == "network":
-            await self._emit_metric("app_network_kbps", payload.get("app_network_kbps"), "KB/s", {})
+            produced = await self._emit_metric("app_network_kbps", payload.get("app_network_kbps"), "KiB/s", {})
         elif stream == "graphics":
-            await self._emit_metric("app_fps", payload.get("app_fps"), "FPS", {"coverage": "device_graphics"})
+            produced = await self._emit_metric("app_fps", payload.get("app_fps"), "FPS", {"coverage": "device_graphics"})
+        return produced
 
     async def _cpu_gap(self, reason, *, state="gap", **metadata):
         self._cpu_previous = None
@@ -238,17 +250,17 @@ class IOSCollector:
             await self._wait_for_cpu_retry(delay)
             attempt += 1
 
-    async def _parse_cpu(self, payload):
+    async def _parse_cpu(self, payload) -> bool:
         cores = self.device.cpu_core_count
         if type(cores) is not int or cores <= 0:
             # The independent hardware task owns retry state and timing metadata.
             self._cpu_previous = None
-            return
+            return False
         sequence = payload.get("snapshot_sequence")
         at = payload.get("received_monotonic_ns")
         if type(sequence) is not int or sequence <= self._cpu_sequence or type(at) is not int or at < self.clock.start_monotonic_ns:
             await self._cpu_gap("cpu_record_invalid")
-            return
+            return False
         if self._cpu_sequence and sequence != self._cpu_sequence + 1:
             await self._cpu_gap("cpu_record_missing")
         self._cpu_sequence = sequence
@@ -259,37 +271,37 @@ class IOSCollector:
         except ValueError as exc:
             self._cpu_missing_fields += 1
             await self._cpu_gap(str(exc), state="unsupported" if self._cpu_missing_fields >= 3 else "gap")
-            return
+            return False
         self._cpu_missing_fields = 0
         previous = self._cpu_previous
         self._cpu_previous = current
         if previous is None:
-            return
+            return True
         try:
             window = compute_ios_cpu_window(
                 previous, current, cores, max(5_000_000_000, self.settings.sysmon_interval_ms * 3_000_000),
             )
         except ValueError as exc:
             await self._cpu_gap(str(exc))
-            return
+            return False
         self._cpu_problem = None
-        await self._emit_metric("cpu_usage", window.value, "%", {
+        return await self._emit_metric("cpu_usage", window.value, "%", {
             "rawCpuUsage": payload.get("cpuUsage"), "cpu_core_count": cores,
             "cpuTotalUser": current.user_ns, "cpuTotalSystem": current.system_ns,
             "procAge": current.age_ns, "process_identity": current.identity,
             "clock_alignment": "host_receive", "snapshot_sequence": sequence,
         }, at_monotonic_ns=at, window_ns=window.window_ns)
 
-    async def _emit_metric(self, metric_name, value, unit, payload, *, scope="process", at_monotonic_ns=None, window_ns=None) -> None:
+    async def _emit_metric(self, metric_name, value, unit, payload, *, scope="process", at_monotonic_ns=None, window_ns=None) -> bool:
         if metric_name not in self.definitions or self.pid is None:
-            return
+            return False
         now = time.monotonic_ns() if at_monotonic_ns is None else at_monotonic_ns
         previous = self._last_sample_ns.get(metric_name, now)
         ts, elapsed, window = self.clock.stamp(now, now - previous if window_ns is None else window_ns)
         if value is None or not math.isfinite(float(value)) or value < 0:
             await self._metric_state(metric_name, "gap", "指标没有有效数据")
             self._last_sample_ns.pop(metric_name, None)
-            return
+            return False
         self._last_sample_ns[metric_name] = now
         await self._enqueue(
             CollectionSample(
@@ -302,6 +314,7 @@ class IOSCollector:
                 metadata={**payload, "pid": self.pid},
             )
         )
+        return True
 
     async def _pid_watch(self) -> None:
         first = True

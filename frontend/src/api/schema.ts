@@ -106,6 +106,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/devices/{device_id}/foreground-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Foreground App */
+        get: operations["foreground_app_api_devices__device_id__foreground_app_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -473,6 +490,25 @@ export interface components {
             devices: components["schemas"]["DeviceInfo"][];
             /** Providers */
             providers: components["schemas"]["ProviderStatus"][];
+        };
+        /** ForegroundAppResponse */
+        ForegroundAppResponse: {
+            app?: components["schemas"]["AppInfo"] | null;
+            /** Checked At */
+            checked_at: string;
+            /** Device Id */
+            device_id: string;
+            /** Message */
+            message?: string | null;
+            /** Reason Code */
+            reason_code?: string | null;
+            /** Source */
+            source?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "detected" | "not_found" | "ambiguous" | "needs_action" | "unsupported" | "error";
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -910,6 +946,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CapabilityResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    foreground_app_api_devices__device_id__foreground_app_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForegroundAppResponse"];
                 };
             };
             /** @description Validation Error */

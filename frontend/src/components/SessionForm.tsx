@@ -24,6 +24,11 @@ export function SessionForm({
   appsLoading,
   appNamesLoading = false,
   appsError,
+  detectingApp,
+  detectBlockedReason,
+  detectionMessage,
+  detectionFailed,
+  onDetectApp,
   locked,
   notice,
   startBlockedReason,
@@ -51,6 +56,11 @@ export function SessionForm({
   appsLoading: boolean;
   appNamesLoading?: boolean;
   appsError: boolean;
+  detectingApp: boolean;
+  detectBlockedReason?: string;
+  detectionMessage?: string | null;
+  detectionFailed: boolean;
+  onDetectApp: () => void;
   locked: boolean;
   notice?: ReactNode;
   startBlockedReason?: string;
@@ -98,7 +108,19 @@ export function SessionForm({
           />
         </div>
         <div className="field">
-          <span>应用</span>
+          <div className="app-field-heading">
+            <span>应用</span>
+            <button
+              type="button"
+              className="quiet-btn detect-app-btn"
+              disabled={locked || detectingApp || Boolean(detectBlockedReason)}
+              aria-busy={detectingApp}
+              title={detectBlockedReason || "检测所选手机当前打开的应用"}
+              onClick={onDetectApp}
+            >
+              {detectingApp ? "检测中…" : "检测当前应用"}
+            </button>
+          </div>
           <BundlePicker
             apps={apps}
             value={selectedBundleId}
@@ -111,6 +133,14 @@ export function SessionForm({
             onSearchChange={onBundleSearchChange}
             onChange={onBundleChange}
           />
+          {selectedBundleId ? <span className="app-identifier">{selectedBundleId}</span> : null}
+          {detectionMessage ? (
+            <span className={detectionFailed ? "app-detection-message detection-error" : "app-detection-message"} role={detectionFailed ? "alert" : "status"}>
+              {detectionMessage}
+            </span>
+          ) : detectBlockedReason && selectedDeviceUdid ? (
+            <span className="app-detection-message">{detectBlockedReason}</span>
+          ) : null}
         </div>
         <label className={lockedClass} {...lockAttrs}>
           <span>会话名</span>
@@ -215,6 +245,7 @@ export function SessionForm({
           className="primary-btn"
           disabled={
             locked ||
+            detectingApp ||
             !selectedDeviceUdid ||
             !selectedBundleId ||
             !selectedMetrics.length ||

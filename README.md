@@ -4,6 +4,7 @@ Canary 是一款 iOS / Android 性能测试工具，支持 CPU、内存、屏幕
 
 ## 功能
 
+- 应用选择：按名称或包名搜索，也可检测手机当前打开的应用。
 - 实时曲线：查看指标读数、缩放时间范围、聚焦单项指标。
 - 会话档案：保存采集记录、统计数据、告警和日志。
 - 会话对比：比较两次采集的平均值与峰值。
@@ -34,25 +35,27 @@ uv run --extra device canary
 | 指标 | iOS | Android |
 | --- | --- | --- |
 | CPU 使用率 | 应用主进程占整机 CPU 时间的比例 | 应用主进程占整机 CPU 时间的比例 |
-| 内存占用 | Footprint，MB | PSS，MiB |
-| 常驻内存 | RSS，MB | RSS，MiB |
+| 内存占用 | Footprint，MiB | PSS，MiB |
+| 常驻内存 | RSS，MiB | RSS，MiB |
 | 屏幕帧率 | 设备屏幕，Instruments Graphics | 设备屏幕，SurfaceFlinger FrameTimeline |
-| 网络 | 应用目标进程，KB/s | 应用 UID，KiB/s |
+| 网络 | 应用目标进程，KiB/s | 应用 UID，KiB/s |
 | 耗电 | 应用累计耗电影响分 | 暂不支持 |
 
-屏幕帧率采集范围为整台设备，CPU、内存和网络的采集范围为所选应用。指标定义及平台差异见 [指标说明](GETTING_STARTED.md#metrics)。
+屏幕帧率采集范围为整台设备，CPU、内存和网络的采集范围为所选应用。指标定义、计算方式及平台差异见 [指标说明](docs/metrics.md)。
 
 ## 兼容性
 
 - 已验证的运行环境为 macOS，Python 要求 3.11+。
 - Android 最低适配版本为 Android 10；屏幕帧率要求 Android 12+ 且系统提供 FrameTimeline。
-- Android 已在三星 S25 Ultra / Android 16 上验证，其他机型可能受系统权限和数据源限制。详见 [Android 支持说明](ANDROID_VALIDATION.md)。
+- Android 已有三星 S25 Ultra / Android 16 的采集与场景验证，以及 S24 / Android 14 的兼容性修复和短时采样记录。各项覆盖范围见 [兼容性与验证范围](docs/compatibility.md)。
 - Windows、Linux 尚未完成真机验证。
 
 ## 文档
 
 - [使用指南](GETTING_STARTED.md)
-- [Android 支持说明](ANDROID_VALIDATION.md)
+- [指标说明](docs/metrics.md)
+- [兼容性与验证范围](docs/compatibility.md)
+- [验证记录与验收步骤](docs/validation.md)
 - [贡献指南](CONTRIBUTING.md)
 - [更新日志](CHANGELOG.md)
 

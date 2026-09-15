@@ -68,11 +68,15 @@ frontend/playwright-report/
 # Frontend build source maps (debug-only, large; shipped JS/CSS/HTML are kept as package data)
 src/canary/web/assets/*.map
 
-# Internal docs (design notes, migration plans, baseline screenshots — kept local only)
-docs/
+# Public documentation: opt in explicitly; local notes and archives stay private
+/docs/*
+!/docs/metrics.md
+!/docs/compatibility.md
+!/docs/validation.md
 
 # Local agent/tooling state
 .opencode/
+/.superpowers/
 
 # Environment
 .env

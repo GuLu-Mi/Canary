@@ -19,6 +19,7 @@ from .base import (
     AdapterError,
     BaseMobileAdapter,
     DeveloperServicesError,
+    ForegroundAppError,
     JsonlStreamHandle,
     StreamHandle,
     SubprocessJsonlFileStream,
@@ -247,6 +248,55 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
         apps.sort(key=lambda item: item.name.lower())
         return apps
 
+    async def get_foreground_app(self, device: DeviceInfo) -> AppInfo:
+        if self.ios_major(device) < 17:
+            raise ForegroundAppError("unsupported", "unsupported_version", "当前应用检测需要 iOS 17 或更高版本，请手动选择应用")
+        processes = await self._run_json(
+            self._base_command() + ["developer", "dvt", "proclist", *self._device_args(device, developer=True)],
+            timeout=8,
+        )
+        if not isinstance(processes, list) or not any(
+            isinstance(p, dict) and isinstance(p.get("foregroundRunning"), bool) for p in processes
+        ):
+            raise ForegroundAppError("unsupported", "foreground_state_unavailable", "当前系统未提供前台应用状态，请手动选择应用")
+        foreground = [p for p in processes if isinstance(p, dict) and p.get("foregroundRunning") is True]
+        system_ui = {"com.apple.springboard", "com.apple.InputUI", "com.apple.AccessibilityUIServer"}
+        applications = [p for p in foreground if p.get("isApplication") is not False and p.get("bundleIdentifier") not in system_ui]
+        if not applications and any(p.get("bundleIdentifier") == "com.apple.springboard" for p in foreground):
+            raise ForegroundAppError("not_found", "home_screen", "当前显示的是桌面或锁屏，请打开目标应用后重试")
+        foreground = applications
+        identifiers = {p["bundleIdentifier"] for p in foreground if isinstance(p.get("bundleIdentifier"), str) and p["bundleIdentifier"].strip()}
+        if foreground and (not identifiers or any(not p.get("bundleIdentifier") for p in foreground)):
+            raise ForegroundAppError("unsupported", "foreground_state_unavailable", "无法确定前台应用标识，请手动选择应用")
+        if not identifiers:
+            raise ForegroundAppError("not_found", "no_foreground_app", "未检测到前台应用，请解锁手机并打开目标应用后重试")
+        if len(identifiers) > 1:
+            raise ForegroundAppError("ambiguous", "multiple_foreground_apps", "检测到多个前台应用，请聚焦目标应用后重试")
+        app_id = next(iter(identifiers))
+        name = next((p.get("displayLocalizedAppName") for p in foreground if isinstance(p.get("displayLocalizedAppName"), str) and p["displayLocalizedAppName"].strip()), None)
+        if name:
+            return AppInfo(app_id=app_id, name=name, name_source="system")
+        return AppInfo(app_id=app_id, name=app_id, name_source="package_fallback")
+
+    async def get_app_metadata(self, device: DeviceInfo, app_id: str) -> AppInfo:
+        # Query just this bundle, including system apps omitted from the picker list.
+        app = AppInfo(app_id=app_id, name=app_id, name_source="package_fallback")
+        try:
+            data = await self._run_json(
+                self._base_command() + ["apps", "query", *self._device_args(device), app_id], timeout=8,
+            )
+            metadata = data.get(app_id) if isinstance(data, dict) else None
+            if isinstance(metadata, dict):
+                name = metadata.get("CFBundleDisplayName") or metadata.get("CFBundleName")
+                app = app.model_copy(update={
+                    "name": name or app_id, "name_source": "system" if name else "package_fallback",
+                    "app_type": metadata.get("ApplicationType"), "version": metadata.get("CFBundleVersion"),
+                    "short_version": metadata.get("CFBundleShortVersionString"),
+                })
+        except (AdapterError, TimeoutError):
+            pass  # App identity is enough for selection; a label is optional.
+        return app
+
     async def get_process_pid(self, device: DeviceInfo, app_id: str) -> int | None:
         command = self._base_command() + [
             "developer",
@@ -313,12 +363,24 @@ class Pymobiledevice3CliAdapter(BaseMobileAdapter):
         return await self._spawn_lines(command)
 
     async def start_network_stream(self, device: DeviceInfo, pid: int) -> JsonlStreamHandle:
-        temp_file = Path(tempfile.mkstemp(prefix="ios-perf-network-", suffix=".jsonl")[1])
-        return await self._spawn_metric_helper(self._metric_helper_command("network", device, pid, temp_file), temp_file)
+        fd, filename = tempfile.mkstemp(prefix="ios-perf-network-", suffix=".jsonl")
+        os.close(fd)
+        temp_file = Path(filename)
+        try:
+            return await self._spawn_metric_helper(self._metric_helper_command("network", device, pid, temp_file), temp_file)
+        except BaseException:
+            temp_file.unlink(missing_ok=True)
+            raise
 
     async def start_graphics_stream(self, device: DeviceInfo, pid: int) -> JsonlStreamHandle:
-        temp_file = Path(tempfile.mkstemp(prefix="ios-perf-graphics-", suffix=".jsonl")[1])
-        return await self._spawn_metric_helper(self._metric_helper_command("graphics", device, pid, temp_file), temp_file)
+        fd, filename = tempfile.mkstemp(prefix="ios-perf-graphics-", suffix=".jsonl")
+        os.close(fd)
+        temp_file = Path(filename)
+        try:
+            return await self._spawn_metric_helper(self._metric_helper_command("graphics", device, pid, temp_file), temp_file)
+        except BaseException:
+            temp_file.unlink(missing_ok=True)
+            raise
 
     async def start_tunneld(self) -> StreamHandle | None:
         if self._tunneld_handle is not None:

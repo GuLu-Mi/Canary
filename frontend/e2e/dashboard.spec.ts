@@ -1,5 +1,24 @@
 import { expect, test } from "@playwright/test";
 
+test("foreground detection fills the app picker on both platforms", async ({ page }, testInfo) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /Test iPhone/ })).toBeVisible();
+  await page.getByRole("button", { name: "检测当前应用" }).click();
+  await expect(page.locator("#bundle-trigger")).toHaveAccessibleName("Test Shop");
+  await expect(page.getByRole("button", { name: "开始采集" })).toBeEnabled();
+  await expect(page.getByRole("status").filter({ hasText: "已通过检测选中当前应用" })).toBeVisible();
+  await page.getByRole("button", { name: /Test iPhone/ }).click();
+  await page.getByRole("option", { name: /Test Android/ }).click();
+  await expect(page.locator("#bundle-trigger")).toHaveAccessibleName("请选择应用");
+  await page.getByRole("button", { name: "检测当前应用" }).click();
+  await expect(page.locator("#bundle-trigger")).toHaveAccessibleName("Canary Test App");
+  await expect(page.getByRole("button", { name: "开始采集" })).toBeEnabled();
+  await page.screenshot({ path: testInfo.outputPath("foreground-desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "检测当前应用" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("foreground-mobile.png"), fullPage: true });
+});
+
 test("dashboard renders local capture controls", async ({ page }, testInfo) => {
   const nodeRequests: string[] = [];
   page.on("request", (request) => {

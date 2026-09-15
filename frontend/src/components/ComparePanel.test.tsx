@@ -24,8 +24,7 @@ it('shows current platform titles and ordering without merging incompatible scop
   '屏幕帧率', '屏幕帧率',
  ]);
  expect(screen.getAllByText('口径不同，分别查看')).toHaveLength(6);
- expect(screen.getAllByText('12.50MiB')).toHaveLength(2);
- expect(screen.getAllByText('12.50MB')).toHaveLength(2);
+ expect(screen.getAllByText('12.50MiB')).toHaveLength(4);
  expect(screen.queryByText('平均差异')).not.toBeInTheDocument();
 });
 

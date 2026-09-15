@@ -77,13 +77,49 @@ def build_process_snapshot_command(pid: int) -> list[str]:
         "uptime_after": "/proc/uptime",
     }
     blocks = []
-    for name in SNAPSHOT_SECTIONS:
+    for name in SNAPSHOT_SECTIONS[:3]:
         blocks.append(
-            f"printf '%s\\n' '__CANARY_SECTION_BEGIN__ {name}'\n"
+            f"echo '__CANARY_SECTION_BEGIN__ {name}'\n"
             f"cat {paths[name]} 2>&1\n"
             "canary_rc=$?\n"
-            f"printf '\\n__CANARY_SECTION_RC__ {name} %s\\n' \"$canary_rc\"\n"
-            f"printf '%s\\n' '__CANARY_SECTION_END__ {name}'"
+            f"echo; echo \"__CANARY_SECTION_RC__ {name} $canary_rc\"\n"
+            f"echo '__CANARY_SECTION_END__ {name}'"
+        )
+
+    # Android may implement printf and cat as external commands. Keep forks and
+    # output outside the uptime bracket; only shell builtins read CPU counters.
+    for name in SNAPSHOT_SECTIONS[3:]:
+        if name == "process_stat_after":
+            # comm can contain newlines and backslashes, so retain the whole stat.
+            blocks.append(
+                f"canary_{name}=''; canary_rc_{name}=1\n"
+                "{\n"
+                "  while IFS= read -r canary_line || [ -n \"$canary_line\" ]; do\n"
+                f'    canary_{name}="${{canary_{name}}}${{canary_line}}\n"\n'
+                f"    canary_rc_{name}=0\n"
+                "  done\n"
+                f"}} 2>/dev/null < {paths[name]} || canary_rc_{name}=$?"
+            )
+        else:
+            # Only the aggregate first line of /proc/stat is needed.
+            blocks.append(
+                f"canary_{name}=''\n"
+                f"IFS= read -r canary_{name} 2>/dev/null < {paths[name]}\n"
+                f"canary_rc_{name}=$?"
+            )
+
+    for name in SNAPSHOT_SECTIONS[3:]:
+        blocks.append(
+            f"echo '__CANARY_SECTION_BEGIN__ {name}'\n"
+            f'if [ "$canary_rc_{name}" -eq 0 ]; then\n'
+            f'  printf \'%s\\n\' "$canary_{name}"\n'
+            "else\n"
+            f"  echo 'Unable to read {name} during CPU snapshot'\n"
+            # A later read may recover an error message, never a valid sample.
+            f"  cat {paths[name]} 2>&1\n"
+            "fi\n"
+            f'echo; echo "__CANARY_SECTION_RC__ {name} $canary_rc_{name}"\n'
+            f"echo '__CANARY_SECTION_END__ {name}'"
         )
     return ["sh", "-c", "\n".join(blocks)]
 

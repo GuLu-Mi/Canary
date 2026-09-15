@@ -6,7 +6,7 @@ import { androidDefinitions, iosDefinitions } from "../test/presentation-fixture
 describe("metric presentation", () => {
   it.each([
     [androidDefinitions, ["android_pss_mib", "android_rss_mib", "android_screen_fps"], ["MiB", "MiB", "FPS"], "屏幕帧率"],
-    [iosDefinitions, ["phys_footprint_mb", "resident_size_mb", "app_fps"], ["MB", "MB", "FPS"], "屏幕帧率"],
+    [iosDefinitions, ["phys_footprint_mb", "resident_size_mb", "app_fps"], ["MiB", "MiB", "FPS"], "屏幕帧率"],
   ] as const)("shows current definitions without changing units or samples", (definitions, ids, units, fpsTitle) => {
     const before = structuredClone(definitions);
     const points = [{ ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 128.5, unit: units[0], payload: {} }];

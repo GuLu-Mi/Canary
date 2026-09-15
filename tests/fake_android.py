@@ -81,6 +81,9 @@ class FakeAndroidProvider(AndroidProvider):
             raise ValueError("Unknown test application")
         return AppMetadataResponse(app=self._app, state="ready", message="Synthetic test application")
 
+    async def foreground_app(self, device: DeviceInfo) -> AppInfo:
+        return (await self.list_apps(device)).apps[0]
+
     async def capabilities(
         self,
         device: DeviceInfo,

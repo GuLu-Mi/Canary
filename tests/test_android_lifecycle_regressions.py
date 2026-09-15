@@ -167,6 +167,95 @@ async def test_network_identity_change_stops_without_publishing_deltas():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["exception", "missing_table", "permission"])
+async def test_network_failed_source_falls_back_without_bridging_counters(monkeypatch, failure):
+    from canary.collectors.android_network import NETWORK_COMMANDS
+
+    class Adb:
+        switched = False
+        rx = 1024
+
+        async def shell(self, serial, args, **kwargs):
+            nonlocal now
+            if args[0] == "cat":
+                return CompletedAdbCommand("boot", "", 0, 0)
+            if args == NETWORK_COMMANDS["android.netstats.uid"] and self.switched:
+                now += 4_000_000_000  # Failed probe must not shift the next source's baseline time.
+                if failure == "exception":
+                    raise RuntimeError("service temporarily unavailable")
+                if failure == "permission":
+                    return CompletedAdbCommand("", "Permission denied", 1, 0)
+                return CompletedAdbCommand("missing table", "", 0, 0)
+            return CompletedAdbCommand(
+                f"mAppUidStatsMap:\nuid rxBytes rxPackets txBytes txPackets\n10001 {self.rx} 1 0 0", "", 0, 0)
+
+    adb = Adb()
+    collector = AndroidCollector(plan_for("android_uid_total_kibps"), adb, "serial")
+    now = 100_000_000_000
+    monkeypatch.setattr("canary.collectors.android.time.monotonic_ns", lambda: now)
+    await collector._network()
+    adb.switched, adb.rx = True, 999999
+    now += 2_000_000_000
+    await collector._network()
+    assert not any(e.kind == "sample" for e in collector._queue._queue)
+    adb.rx += 2048
+    now += 2_000_000_000
+    await collector._network()
+    samples = [e for e in collector._queue._queue if e.kind == "sample"]
+    assert len(samples) == 1 and samples[0].value == 1
+    assert samples[0].source_epoch == 1
+    assert samples[0].metadata["source"] == "android.connectivity.uid"
+
+
+@pytest.mark.asyncio
+async def test_temporary_permission_error_retries_memory_sampler(monkeypatch):
+    collector = AndroidCollector(plan_for("android_pss_mib"), None, "serial")
+    attempts = 0
+
+    async def sample():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PermissionError("Permission denied")
+        await collector._sample("android_pss_mib", 128, 0, 0)
+        collector._stopped = True
+
+    async def skip_delay(delay):
+        pass
+
+    monkeypatch.setattr("canary.collectors.android.asyncio.sleep", skip_delay)
+    await collector._periodic({"android_pss_mib"}, 1, sample)
+    events = list(collector._queue._queue)
+    assert any(e.kind == "sample" and e.value == 128 for e in events)
+    assert any(e.kind == "state" and e.state == "gap" for e in events)
+    assert not any(e.kind == "state" and e.state == "unsupported" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_protocol_failure_does_not_claim_known_live_process_exited(monkeypatch):
+    plan = plan_for("android_pss_mib")
+
+    async def resolve():
+        return plan.target
+
+    collector = AndroidCollector(plan, None, "serial", resolve_target=resolve)
+
+    async def broken():
+        raise ValueError("invalid metric response format")
+
+    async def stop_after_gap(delay):
+        collector._stopped = True
+
+    monkeypatch.setattr("canary.collectors.android.asyncio.sleep", stop_after_gap)
+    await collector._periodic({"android_pss_mib"}, 1, broken)
+    events = list(collector._queue._queue)
+    assert not any(e.kind == "state" and e.state == "waiting_target" for e in events)
+    gap = next(e for e in events if e.kind == "state" and e.state == "gap")
+    assert "invalid metric response format" in gap.metadata["detail"]
+    assert "进程" not in gap.reason
+
+
+@pytest.mark.asyncio
 async def test_pss_only_recovers_reused_pid_with_new_starttime():
     class Adb:
         async def shell(self, serial, args, **kw):

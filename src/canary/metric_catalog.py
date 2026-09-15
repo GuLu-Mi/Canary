@@ -20,10 +20,10 @@ def device_id_for(platform: Platform, native_id: str) -> str:
 def ios_definitions(groups: list[str]) -> list[MetricDefinition]:
     values = [
         ("cpu_usage", "cpu", "CPU 使用率", "%", "main_process", "instruments.sysmon.cpu_time", "whole_device", "rate", 10),
-        ("phys_footprint_mb", "memory", "内存占用", "MB", "main_process", "instruments.physFootprint", "bytes/1048576", "gauge", 20),
-        ("resident_size_mb", "memory", "常驻内存", "MB", "main_process", "instruments.memResidentSize", "bytes/1048576", "gauge", 30),
+        ("phys_footprint_mb", "memory", "内存占用", "MiB", "main_process", "instruments.physFootprint", "bytes/1048576", "gauge", 20),
+        ("resident_size_mb", "memory", "常驻内存", "MiB", "main_process", "instruments.memResidentSize", "bytes/1048576", "gauge", 30),
         ("app_fps", "fps", "屏幕帧率", "FPS", "device", "instruments.graphics", "frames_per_second", "rate", 40),
-        ("app_network_kbps", "network", "网络", "KB/s", "main_process", "instruments.network", "bytes/1024/second", "rate", 50),
+        ("app_network_kbps", "network", "网络", "KiB/s", "main_process", "instruments.network", "bytes/1024/second", "rate", 50),
         (
             "app_energy_impact",
             "energy",

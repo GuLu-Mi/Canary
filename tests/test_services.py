@@ -265,10 +265,10 @@ class SessionRunnerTests(unittest.TestCase):
             self.assertIn("cpu_usage", summary)
             self.assertIn("phys_footprint_mb", summary)
             self.assertNotIn("virtual_size_mb", summary)
-            self.assertTrue(any("retrying (1/3)" in log["message"] for log in logs))
+            self.assertTrue(any("retrying in" in log["message"] for log in logs))
             self.assertIn("starting", [event["event_type"] for event in stream_events])
-            self.assertIn("starting", [event["event_type"] for event in stream_events])
-            self.assertNotIn("gap", [event["event_type"] for event in stream_events])
+            self.assertIn("gap", [event["event_type"] for event in stream_events])
+            self.assertNotIn("unsupported", [event["event_type"] for event in stream_events])
 
     def test_sysmon_stream_interruption_after_progress_creates_gap_events(self):
         asyncio.run(self._exercise_retry_gap_after_progress())
@@ -321,10 +321,10 @@ class SessionRunnerTests(unittest.TestCase):
             self.assertEqual(detail["metric_gaps"]["cpu_usage"][0]["reason"], "gap")
             self.assertIsNotNone(detail["metric_gaps"]["cpu_usage"][0]["end_ts"])
 
-    def test_sysmon_retry_exhaustion_before_first_sample_records_failed_state(self):
-        asyncio.run(self._exercise_failed_retry_before_first_sample())
+    def test_sysmon_retries_until_capture_stops_without_marking_transient_failure_unsupported(self):
+        asyncio.run(self._exercise_retry_before_first_sample())
 
-    async def _exercise_failed_retry_before_first_sample(self) -> None:
+    async def _exercise_retry_before_first_sample(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             settings = Settings.from_env(root)
@@ -350,7 +350,6 @@ class SessionRunnerTests(unittest.TestCase):
                 event_bus=event_bus,
                 reports=reports,
             )
-            runner.collector.PROCESS_STREAM_RETRY_LIMIT = 1
             manager = SessionManager(
                 settings=settings,
                 db=db,
@@ -366,11 +365,12 @@ class SessionRunnerTests(unittest.TestCase):
             detail = manager.get_session_detail(session["id"])
             event_types = [event["event_type"] for event in db.list_metric_stream_events(session["id"])]
 
-            self.assertIn("unsupported", event_types)
-            self.assertNotIn("gap", event_types)
+            self.assertGreaterEqual(adapter.sysmon_attempts, 2)
+            self.assertNotIn("unsupported", event_types)
+            self.assertIn("gap", event_types)
             self.assertNotIn("cpu_usage", detail["metrics"])
-            self.assertEqual(detail["metric_states"]["cpu_usage"]["state"], "failed")
-            self.assertEqual(detail["metric_gaps"]["cpu_usage"][0]["reason"], "unsupported")
+            self.assertEqual(detail["metric_states"]["cpu_usage"]["state"], "finished")
+            self.assertEqual(detail["metric_gaps"]["cpu_usage"][0]["reason"], "gap")
 
     def test_session_detail_keeps_full_cpu_history_for_long_sessions(self):
         with tempfile.TemporaryDirectory() as temp_dir:

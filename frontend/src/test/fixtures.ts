@@ -38,16 +38,16 @@ export const sessionDetailFixture = {
       { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 40, unit: "%", payload: {} },
     ],
     phys_footprint_mb: [
-      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 300, unit: "MB", payload: {} },
-      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 360, unit: "MB", payload: {} },
+      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 300, unit: "MiB", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 360, unit: "MiB", payload: {} },
     ],
     resident_size_mb: [
-      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 200, unit: "MB", payload: {} },
-      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 240, unit: "MB", payload: {} },
+      { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 200, unit: "MiB", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 240, unit: "MiB", payload: {} },
     ],
     app_network_kbps: [
-      { ts: "2026-05-19 12:00:30", elapsed_sec: 30, window_sec: 1, value: 80, unit: "KB/s", payload: {} },
-      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 120, unit: "KB/s", payload: {} },
+      { ts: "2026-05-19 12:00:30", elapsed_sec: 30, window_sec: 1, value: 80, unit: "KiB/s", payload: {} },
+      { ts: "2026-05-19 12:01:00", elapsed_sec: 60, window_sec: 1, value: 120, unit: "KiB/s", payload: {} },
     ],
     app_fps: [
       { ts: "2026-05-19 12:00:00", elapsed_sec: 0, window_sec: 1, value: 58, unit: "FPS", payload: {} },

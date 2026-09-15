@@ -1,6 +1,7 @@
 """Current application UID counters only; historical buckets are not rates."""
 
 import math
+import re
 
 NETWORK_COMMANDS = {
     "android.netstats.uid": ["dumpsys", "netstats"],
@@ -30,7 +31,11 @@ def parse_uid_totals(text: str, uid: int) -> tuple[int, int] | None:
             else:
                 active = False
             continue
-        if header and len(columns) == len(header) and all(v.isdigit() for v in columns):
+        if header and re.fullmatch(r"[+-]?[0-9]+", columns[0]):
+            # Some Android builds include signed special UIDs. Only that column
+            # is signed; byte/packet counters must remain nonnegative integers.
+            if len(columns) != len(header) or not all(re.fullmatch(r"[0-9]+", v) for v in columns[1:]):
+                return None
             row = dict(zip(header, map(int, columns)))
             if row["uid"] == uid:
                 found.append((row["rxBytes"], row["txBytes"]))

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .adapters.base import BaseMobileAdapter
+from .adapters.base import BaseMobileAdapter, AdapterError, ForegroundAppError, TunnelRequiredError, DeveloperServicesError
 from .adapters.registry import ProviderRegistry
 from .adapters.ios import IOSProvider
 from .metric_catalog import is_comparable
@@ -16,10 +16,10 @@ from .chart_metadata import build_metric_chart_metadata
 from .db import Database
 from .event_bus import EventBus
 from .reporting import ReportRenderer
-from .schemas import DeviceInfo, CaptureRequest, CapturePlan
+from .schemas import AppInfo, AppMetadataResponse, DeviceInfo, CaptureRequest, CapturePlan, ForegroundAppResponse
 from .session_runner import SessionRunner as _SessionRunner
 from .settings import Settings
-from .utils import format_tunneld_command
+from .utils import format_tunneld_command, utc_now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +50,7 @@ class SessionManager:
         self._app_names: dict[str, dict[str, str]] = {}
         self._starting_capture = False
         self._catalog_lock = asyncio.Lock()
+        self._metadata_tasks: set[asyncio.Task] = set()
 
     async def discover(self, *, force: bool = False):
         result = await self.registry.discover(force=force)
@@ -72,7 +73,55 @@ class SessionManager:
 
     async def app_metadata(self, device_id: str, app_id: str, user_id: int | None = None):
         device = await self.get_device(device_id)
-        return await self.registry.for_device(device_id).app_metadata(device, app_id, user_id)
+        fallback = AppMetadataResponse(
+            app=AppInfo(app_id=app_id, name=app_id, user_id=user_id, name_source="package_fallback"),
+            state="unavailable", message="采集期间暂停应用名称读取",
+        )
+        async with self._catalog_lock:
+            if self._starting_capture or any(not r.finished_event.is_set() for r in self._runners.values()):
+                return fallback
+            task = asyncio.create_task(self.registry.for_device(device_id).app_metadata(device, app_id, user_id))
+            self._metadata_tasks.add(task)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            return fallback  # The collector cancelled the child, not this request.
+        finally:
+            self._metadata_tasks.discard(task)
+
+    async def _pause_app_metadata(self):
+        tasks = list(self._metadata_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def foreground_app(self, device_id: str) -> ForegroundAppResponse:
+        source = None
+        try:
+            async with asyncio.timeout(10):
+                device = await self.get_device(device_id)
+                source = "android.activity_manager" if device.platform == "android" else "ios.dvt.proclist"
+                if device.state != "ready":
+                    raise ForegroundAppError("needs_action", "device_not_ready", "请连接并解锁设备，完成 USB 调试授权或信任此电脑")
+                if self._starting_capture or any(not r.finished_event.is_set() for r in self._runners.values()):
+                    raise ForegroundAppError("needs_action", "collection_active", "请先停止当前采集再检测应用")
+                app = await self.registry.for_device(device_id).foreground_app(device)
+                return ForegroundAppResponse(device_id=device_id, status="detected", app=app, source=source, checked_at=utc_now_iso())
+        except ForegroundAppError as exc:
+            status, reason, message = exc.status, exc.reason_code, str(exc)
+        except TunnelRequiredError:
+            status, reason, message = "needs_action", "ios_tunnel_required", "请先启动 iOS 开发服务隧道，再重新检测"
+        except DeveloperServicesError:
+            status, reason, message = "needs_action", "developer_services_unavailable", "请开启开发者模式并检查开发服务连接"
+        except TimeoutError:
+            status, reason, message = "error", "detection_timeout", "检测超时，请检查设备连接后重试"
+        except (AdapterError, OSError, RuntimeError) as exc:
+            logger.info("Foreground detection unavailable for %s: %s", device_id, exc)
+            status, reason, message = "error", "device_query_failed", "无法读取当前应用，请检查设备连接后重试"
+        return ForegroundAppResponse(device_id=device_id, status=status, reason_code=reason, message=message, source=source, checked_at=utc_now_iso())
 
     async def capabilities(self, device_id: str, app_id: str, user_id: int | None = None, process_pid: int | None = None):
         device = await self.get_device(device_id)
@@ -98,6 +147,8 @@ class SessionManager:
                 raise ValueError("已有采集任务正在运行，请先停止当前任务")
             self._starting_capture = True
             try:
+                async with self._catalog_lock:
+                    await self._pause_app_metadata()
                 # Verify the connection and app identity; samplers report source
                 # availability after the live page opens.
                 await self.discover(force=True)
@@ -126,6 +177,7 @@ class SessionManager:
         return self.db.get_session(runner.session_id) or session
 
     async def shutdown(self):
+        await self._pause_app_metadata()
         runners = list(self._runners.values())
         for runner in runners:
             runner.request_stop()

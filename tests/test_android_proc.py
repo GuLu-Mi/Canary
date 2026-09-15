@@ -1,3 +1,4 @@
+import shlex
 import subprocess
 
 import pytest
@@ -156,44 +157,97 @@ def test_snapshot_command_rejects_invalid_pid():
             build_process_snapshot_command(pid)
 
 
-def test_generated_snapshot_shell_runs_all_sections_after_a_permission_failure():
-    from canary.collectors.android_proc import (
-        build_process_snapshot_command,
-        parse_process_snapshot,
-    )
+def snapshot_shell_fixture(tmp_path, *, name=r"fixture (worker)\n", total="cpu 1080 0 0 0 0 0 0 0\ncpu0 99\n"):
+    from canary.collectors.android_proc import build_process_snapshot_command
 
-    args = build_process_snapshot_command(12)
-    fake_cat = r'''
-cat() {
-  case "$1" in
-    /proc/sys/kernel/random/boot_id) printf 'boot-fixture\n' ;;
-    /proc/12/stat)
-      count=$((count + 1))
-      if [ "$count" -eq 1 ]; then
-        printf '12 (fixture (worker)) S 0 0 0 0 0 0 0 0 0 0 109 0 0 0 0 0 0 0 99\n'
-      else
-        printf '12 (fixture (worker)) S 0 0 0 0 0 0 0 0 0 0 110 0 0 0 0 0 0 0 99\n'
-      fi ;;
-    /proc/12/status) printf 'Uid:\t10001\t10001\nVmRSS:\t2048 kB\n' ;;
-    /proc/uptime) printf '5.00 0.00\n' ;;
-    /proc/stat) printf 'cat: /proc/stat: Permission denied\n'; return 1 ;;
-    *) return 2 ;;
-  esac
+    proc = tmp_path / "proc files"
+    files = {
+        "sys/kernel/random/boot_id": "boot-fixture\n",
+        "12/stat": process_stat(ticks=110, name=name) + "\n",
+        "12/status": "Uid:\t10001\t10001\nVmRSS:\t2048 kB\n",
+        "uptime": "5.00 0.00\n",
+        "stat": total,
+    }
+    script = build_process_snapshot_command(12)[2]
+    for relative, body in files.items():
+        path = proc / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        script = script.replace("/proc/" + relative, shlex.quote(str(path)))
+    return proc, script
+
+
+def run_snapshot_shell(script):
+    from canary.collectors.android_proc import parse_process_snapshot
+
+    completed = subprocess.run(["sh", "-c", script], check=True, capture_output=True, text=True)
+    assert completed.stderr == ""
+    return parse_process_snapshot(completed.stdout)
+
+
+@pytest.mark.parametrize("name", [r"fixture (worker)\n", "fixture\n(worker)"])
+def test_snapshot_sampling_window_excludes_command_and_output_overhead(tmp_path, name):
+    proc, script = snapshot_shell_fixture(tmp_path, name=name)
+    # A deterministic device clock: external reads / serialization cost 100ms.
+    # The generated shell still reads real files; no wall-clock timing assertion.
+    overhead = "clock_path=" + shlex.quote(str(proc / "uptime")) + r'''
+advance_clock() {
+    IFS= read -r clock_text < "$clock_path"
+    clock_digits=${clock_text%% *}
+    clock_ticks=$(( ${clock_digits%.*} * 100 + ${clock_digits#*.} + 10 ))
+    command printf '%s.%02d 0.00\n' "$((clock_ticks / 100))" "$((clock_ticks % 100))" > "$clock_path"
 }
-count=0
+cat() { advance_clock; command cat "$@"; }
+printf() { advance_clock; command printf "$@"; }
+echo() { advance_clock; command echo "$@"; }
 '''
-    completed = subprocess.run(
-        [args[0], args[1], fake_cat + args[2]],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    snapshot = parse_process_snapshot(completed.stdout)
+    snapshot = run_snapshot_shell(overhead + script)
+
+    assert snapshot.snapshot_span_ns == 0
+    assert snapshot.process_before.process_ticks == 110
+    assert snapshot.process_after.process_ticks == 110
+    assert snapshot.total_before == snapshot.total_after == 1080
+    assert snapshot.rss_kib == 2048
+    assert snapshot.section_errors == {}
+
+
+@pytest.mark.parametrize("failure", ["permission", "missing", "empty"])
+def test_generated_snapshot_shell_preserves_cpu_read_failures_and_rss(tmp_path, failure):
+    proc, script = snapshot_shell_fixture(tmp_path)
+    if failure == "permission":
+        (proc / "stat").chmod(0)
+    elif failure == "missing":
+        (proc / "stat").unlink()
+    else:
+        (proc / "stat").write_text("")
+    snapshot = run_snapshot_shell(script)
 
     assert snapshot.boot_id == "boot-fixture"
     assert snapshot.process_after.process_ticks == 110
     assert snapshot.uid == 10001
     assert snapshot.rss_kib == 2048
     assert snapshot.total_before is None and snapshot.total_after is None
-    assert snapshot.section_returncodes["total_stat_before"] == 1
-    assert snapshot.section_returncodes["total_stat_after"] == 1
+    assert set(snapshot.section_errors) == {"total_stat_before", "total_stat_after"}
+    if failure != "empty":
+        assert snapshot.section_returncodes["total_stat_before"] != 0
+        assert snapshot.section_returncodes["total_stat_after"] != 0
+    if failure == "permission":
+        assert "Permission denied" in snapshot.section_errors["total_stat_before"]
+
+
+def test_failed_cpu_read_is_not_replaced_with_a_later_success(tmp_path):
+    proc, script = snapshot_shell_fixture(tmp_path)
+    (proc / "stat").unlink()
+    # The diagnostic cat sees a file that becomes available only after sampling.
+    recover = "counter_path=" + shlex.quote(str(proc / "stat")) + r'''
+cat() {
+    if [ "$1" = "$counter_path" ]; then
+        command printf 'cpu 1080 0 0 0 0 0 0 0\n' > "$counter_path"
+    fi
+    command cat "$@"
+}
+'''
+    snapshot = run_snapshot_shell(recover + script)
+    assert snapshot.total_before is None and snapshot.total_after is None
+    assert snapshot.section_returncodes["total_stat_before"] != 0
+    assert snapshot.section_returncodes["total_stat_after"] != 0

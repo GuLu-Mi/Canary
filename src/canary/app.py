@@ -19,6 +19,7 @@ from .schemas import (
     DiscoveryResult,
     AppListResponse,
     AppMetadataResponse,
+    ForegroundAppResponse,
     CapabilityResponse,
     CapturePlan,
     CompareSessionResponse,
@@ -174,6 +175,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/devices/{device_id}/apps/{app_id}/metadata", response_model=AppMetadataResponse)
     async def app_metadata(request: Request, device_id: str, app_id: str, user_id: int | None = None):
         return await rt(request).sessions.app_metadata(device_id, app_id, user_id)
+
+    @app.get("/api/devices/{device_id}/foreground-app", response_model=ForegroundAppResponse)
+    async def foreground_app(request: Request, device_id: str):
+        result = await rt(request).sessions.foreground_app(device_id)
+        return JSONResponse(content=result.model_dump(), headers={"Cache-Control": "no-store"})
 
     @app.get("/api/devices/{device_id}/capabilities", response_model=CapabilityResponse)
     async def capabilities(request: Request, device_id: str, app_id: str, user_id: int | None = None, process_pid: int | None = None):

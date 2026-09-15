@@ -2,10 +2,10 @@ from __future__ import annotations
 
 METRIC_DEFINITIONS: dict[str, dict[str, str | int]] = {
     "cpu_usage": {"label": "CPU 使用率", "unit": "%", "order": 10},
-    "phys_footprint_mb": {"label": "内存占用", "unit": "MB", "order": 20},
-    "resident_size_mb": {"label": "常驻内存", "unit": "MB", "order": 30},
+    "phys_footprint_mb": {"label": "内存占用", "unit": "MiB", "order": 20},
+    "resident_size_mb": {"label": "常驻内存", "unit": "MiB", "order": 30},
     "app_fps": {"label": "屏幕帧率", "unit": "FPS", "order": 40},
-    "app_network_kbps": {"label": "网络", "unit": "KB/s", "order": 50},
+    "app_network_kbps": {"label": "网络", "unit": "KiB/s", "order": 50},
     "app_energy_impact": {"label": "应用累计耗电", "unit": "分", "order": 60},
     "android_cpu_usage": {"label": "CPU 使用率", "unit": "%", "order": 10},
     "android_pss_mib": {"label": "内存占用", "unit": "MiB", "order": 20},

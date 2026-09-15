@@ -175,8 +175,48 @@ async def test_cpu_permission_failure_still_publishes_rss():
     await collector._proc()
 
     assert queued(collector, kind="sample", metric_id="android_rss_mib")[0].value == 150
-    assert queued(collector, kind="state", metric_id="android_cpu_usage")[-1].state == "unsupported"
+    assert queued(collector, kind="state", metric_id="android_cpu_usage")[-1].state == "gap"
     assert not queued(collector, kind="sample", metric_id="android_cpu_usage")
+
+
+@pytest.mark.asyncio
+async def test_cpu_permission_recovery_establishes_a_new_baseline_then_resumes():
+    from canary.collectors.android import AndroidCollector
+
+    denied = (1, "cat: /proc/stat: Permission denied")
+    adb = SnapshotAdb(
+        snapshot_output(process_ticks=100, total_midpoint=1000, uptime_midpoint=1),
+        snapshot_output(process_ticks=110, total_midpoint=1800, uptime_midpoint=2,
+                        overrides={"total_stat_before": denied, "total_stat_after": denied}),
+        snapshot_output(process_ticks=200, total_midpoint=2600, uptime_midpoint=3),
+        snapshot_output(process_ticks=208, total_midpoint=3400, uptime_midpoint=4),
+    )
+    collector = AndroidCollector(cpu_rss_plan("android_cpu_usage", "android_rss_mib"), adb, "serial")
+    for _ in range(3):
+        await collector._proc()
+    assert not queued(collector, kind="sample", metric_id="android_cpu_usage")
+    await collector._proc()
+    samples = queued(collector, kind="sample", metric_id="android_cpu_usage")
+    assert len(samples) == 1
+    assert samples[0].value == 1 and samples[0].window_sec == 1
+    assert samples[0].source_epoch == 1
+    assert len(queued(collector, kind="sample", metric_id="android_rss_mib")) == 4
+
+
+@pytest.mark.asyncio
+async def test_malformed_process_identity_reports_gap_without_claiming_exit():
+    from canary.collectors.android import AndroidCollector
+
+    adb = SnapshotAdb(snapshot_output(
+        process_ticks=100, total_midpoint=1000, uptime_midpoint=1,
+        overrides={"process_stat_before": (0, "malformed stat response")},
+    ))
+    collector = AndroidCollector(cpu_rss_plan("android_cpu_usage", "android_rss_mib"), adb, "serial")
+    with pytest.raises(ValueError):
+        await collector._proc()
+    states = queued(collector, kind="state")
+    assert states and all(e.state == "gap" for e in states)
+    assert not any("已退出" in (e.reason or "") for e in states)
 
 
 @pytest.mark.asyncio

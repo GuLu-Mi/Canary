@@ -79,6 +79,9 @@ class FakeIOSAdapter(BaseMobileAdapter):
     async def get_process_pid(self, device, app_id):
         return 4242
 
+    async def get_foreground_app(self, device):
+        return (await self.list_apps(device))[0]
+
     async def start_sysmon_stream(self, device, pid, interval_ms):
         return FakeJsonlStream({
             "pid": pid, "name": "TestApp", "cpuUsage": 36,

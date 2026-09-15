@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-from ..schemas import AppInfo, DeviceInfo
+from ..schemas import AppInfo, DeviceInfo, ForegroundAppStatus
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +24,13 @@ class TunnelRequiredError(AdapterError):
 
 class DeveloperServicesError(AdapterError):
     pass
+
+
+class ForegroundAppError(AdapterError):
+    def __init__(self, status: ForegroundAppStatus, reason_code: str, message: str):
+        super().__init__(message)
+        self.status = status
+        self.reason_code = reason_code
 
 
 class StreamHandle(ABC):
@@ -46,6 +53,13 @@ class JsonlStreamHandle(StreamHandle, ABC):
 
 class BaseMobileAdapter(ABC):
     mode: str = "real"
+
+    async def get_foreground_app(self, device: DeviceInfo) -> AppInfo:
+        raise ForegroundAppError("unsupported", "foreground_state_unavailable", "当前设备暂不支持检测，请手动选择应用")
+
+    async def get_app_metadata(self, device: DeviceInfo, app_id: str) -> AppInfo:
+        return next((app for app in await self.list_apps(device) if app.app_id == app_id),
+                    AppInfo(app_id=app_id, name=app_id, name_source="package_fallback"))
 
     @abstractmethod
     async def list_devices(self) -> list[DeviceInfo]:

@@ -404,6 +404,30 @@ h3 {
   font-size: 13px;
   color: var(--cs-muted);
 }
+.app-field-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+  font-size: 13px;
+  color: var(--cs-muted);
+}
+.app-field-heading .detect-app-btn {
+  min-height: 18px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.app-identifier,
+.app-detection-message {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.field > .detection-error {
+  color: var(--cs-red);
+}
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(
     [type="hidden"]
   ),
@@ -630,10 +654,19 @@ input.search-select-input {
   pointer-events: none;
 }
 .metric-track {
+  --track-readout-height: 224px;
+  --track-chart-height: 164px;
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
+  /* Text wraps inside its reserved area; live readings never size the row. */
+  grid-template-rows: max(var(--track-readout-height), var(--track-chart-height));
   border-bottom: 1px solid var(--cs-grid);
-  min-height: 118px;
+}
+.metric-track[data-metric="android_uid_total_kibps"] {
+  --track-readout-height: 264px;
+}
+.metric-track.focused-track {
+  --track-chart-height: 390px;
 }
 .track-readout {
   padding: 14px 15px 12px 20px;
@@ -642,7 +675,11 @@ input.search-select-input {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  justify-content: center;
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 0;
+  /* Unusually long status messages remain readable without moving charts. */
+  overflow: auto;
   background: transparent;
   text-align: left;
 }
@@ -687,13 +724,14 @@ input.search-select-input {
 }
 .metric-echart {
   width: 100%;
-  height: 164px;
+  height: var(--track-chart-height);
   min-width: 0;
 }
-.focused-track .metric-echart {
-  height: 390px;
-}
 .track-empty {
+  height: var(--track-chart-height);
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
   padding: 24px;
   text-align: center;
   line-height: 1.8;
@@ -1080,7 +1118,11 @@ input.search-select-input {
     justify-content: flex-end;
   }
   .metric-track {
+    --track-readout-height: 256px;
     grid-template-columns: 175px minmax(0, 1fr);
+  }
+  .metric-track[data-metric="android_uid_total_kibps"] {
+    --track-readout-height: 304px;
   }
 }
 @media (max-width: 720px) {
@@ -1229,6 +1271,9 @@ input.search-select-input {
 .track-reading {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
 }
 .event-list,
 .log-console {
@@ -1354,6 +1399,7 @@ input.search-select-input {
 
 .track-focus {
   display: flex;
+  flex-shrink: 0;
   flex-direction: column;
   align-items: flex-start;
   width: 100%;
@@ -1363,6 +1409,7 @@ input.search-select-input {
   text-align: left;
 }
 .track-reset {
+  flex-shrink: 0;
   padding: 2px 6px;
   min-height: 28px;
   font-size: 12px;
@@ -1492,7 +1539,9 @@ input.search-select-input {
 }
 @media (max-width: 480px) {
   .metric-track {
+    --track-chart-height: 190px;
     grid-template-columns: 1fr;
+    grid-template-rows: var(--track-readout-height) var(--track-chart-height);
   }
   .track-readout {
     border-right: 0;
@@ -1500,7 +1549,7 @@ input.search-select-input {
   }
   .track-focus {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 10px;
     align-items: center;
   }
@@ -1509,9 +1558,6 @@ input.search-select-input {
   }
   .track-reset {
     margin-top: 0;
-  }
-  .metric-echart {
-    height: 190px;
   }
   .setup-notice {
     padding: 15px;

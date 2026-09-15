@@ -23,6 +23,7 @@ class IOSProvider:
         self.adapter, self.settings = adapter, settings
         self.devices = {}
         self._apps = {}
+        self._foreground_apps = {}
 
     def tunnel_command(self):
         return format_tunneld_command(self.settings.pymobiledevice3_python)
@@ -39,14 +40,30 @@ class IOSProvider:
     async def list_apps(self, device):
         apps = await self.adapter.list_apps(device)
         self._apps[device.device_id] = {a.app_id: a for a in apps}
+        detected = self._foreground_apps.get(device.device_id)
+        if detected is not None:
+            self._apps[device.device_id].setdefault(detected.app_id, detected)
         return AppListResponse(apps=apps)
+
+    async def foreground_app(self, device):
+        app = await self.adapter.get_foreground_app(device)
+        self._foreground_apps[device.device_id] = app
+        self._apps.setdefault(device.device_id, {})[app.app_id] = app
+        return app
 
     async def app_metadata(self, device, app_id, user_id=None):
         if device.device_id not in self._apps:
             await self.list_apps(device)
         app = self._apps[device.device_id].get(app_id)
+        if app and app.name_source == "package_fallback":
+            app = await self.adapter.get_app_metadata(device, app_id)
+            self._apps[device.device_id][app_id] = app
+            detected = self._foreground_apps.get(device.device_id)
+            if detected and detected.app_id == app_id:
+                self._foreground_apps[device.device_id] = app
         return AppMetadataResponse(
-            app=app or AppInfo(app_id=app_id, name=app_id, name_source="package_fallback"), state="ready" if app else "unavailable"
+            app=app or AppInfo(app_id=app_id, name=app_id, name_source="package_fallback"),
+            state="ready" if app and app.name_source != "package_fallback" else "unavailable"
         )
 
     async def capabilities(self, device, app_id, user_id=None, process_pid=None):
@@ -96,7 +113,12 @@ class IOSProvider:
         target = caps.processes[0]
         if request.process_pid is not None and request.process_pid != target.pid:
             raise ValueError("进程不属于所选应用")
-        app = (await self.app_metadata(device, request.app_id)).app
+        if device.device_id not in self._apps:
+            await self.list_apps(device)
+        # Optional display-name enrichment must not delay capture startup.
+        app = self._apps[device.device_id].get(request.app_id) or AppInfo(
+            app_id=request.app_id, name=request.app_id, name_source="package_fallback"
+        )
         if request.app_name_override:
             app = app.model_copy(update={"name": request.app_name_override, "name_source": "override"})
         return CapturePlan(

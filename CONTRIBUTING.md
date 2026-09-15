@@ -80,7 +80,7 @@ npm --prefix frontend audit --omit=dev --registry=https://registry.npmjs.org
 npm --prefix frontend audit --registry=https://registry.npmjs.org
 ```
 
-Vite、Vitest 等开发依赖仍有待处理的安全告警，部分修复涉及主版本升级。这些依赖不随 Python 运行环境安装。开发服务应仅监听本机，依赖升级需通过测试、构建和 API 类型检查。
+审计结果随锁文件和漏洞数据库变化。记录审计日期、工具版本、对应提交及告警摘要；有待处理的告警放入带日期的维护记录或 Issue。开发依赖不随 Python 运行环境安装。开发服务仅监听本机，依赖升级需通过测试、构建和 API 类型检查。
 
 <a id="configuration"></a>
 ## 可选配置
@@ -99,6 +99,7 @@ CANARY_PORT=8001
 | --- | --- |
 | `CANARY_HOST` | `127.0.0.1` |
 | `CANARY_PORT` | `8000` |
+| `CANARY_API_TOKEN` | 默认不启用；设置后对受保护的 API 和 WebSocket 请求校验令牌，见下节 |
 | `CANARY_DATA_DIR` | 项目 `data/`，存放 SQLite 数据库 |
 | `CANARY_ARTIFACTS_DIR` | 项目 `artifacts/`，报告位于其 `reports/` 子目录 |
 | `CANARY_ADB_PATH` | ADB 可执行文件的绝对路径，默认自动查找 |
@@ -110,6 +111,35 @@ CANARY_PORT=8001
 也可运行 `uv run --extra device canary-init` 交互配置端口。
 
 ADB / aapt2 按显式配置、PATH、Android SDK 环境变量、macOS 默认 SDK 目录的顺序查找。自定义数据目录前，应结束采集并完成备份。
+
+<a id="api-token"></a>
+### API Token
+
+在 `.env` 中设置 `CANARY_API_TOKEN`，或通过同名环境变量提供令牌，然后重启 Canary。下面的 `YOUR_TOKEN` 都是占位符，使用时替换为同一个自定义令牌。
+
+浏览器首次访问：
+
+```text
+http://127.0.0.1:8000/?token=YOUR_TOKEN
+```
+
+前端将令牌保存在当前标签页的 `sessionStorage` 中，并为 API 请求添加 Bearer 认证，为 WebSocket 添加 `token` 查询参数。HTTP API 调用示例：
+
+```bash
+curl -H 'Authorization: Bearer YOUR_TOKEN' http://127.0.0.1:8000/api/devices
+```
+
+更换令牌前先停止采集。修改配置并重启服务后，在原标签页的浏览器开发者工具 Console 执行以下命令，再访问带新令牌的地址；仅修改地址不会覆盖已缓存的旧令牌。
+
+```javascript
+sessionStorage.removeItem("canary_api_token");
+```
+
+禁用认证时移除配置中的令牌，清除标签页缓存，并从不带 `token` 的地址重新进入。报告页面、静态资源、健康检查及初始化接口不在这项认证的保护范围内。当前页面退出时的自动停止请求也不携带令牌；启用认证时应先在页面内点击「停止采集」，否则依赖心跳超时停止。
+
+### Android 指定进程
+
+网页默认采集应用主进程，没有进程选择控件。API 的 `CaptureRequest.process_pid` 可指定属于目标应用的进程；服务端会检查进程和应用身份。此时 CPU、RSS、PSS 使用所选进程，网络仍按应用 UID 统计，屏幕帧率仍按设备统计。接口字段见运行服务的 `/docs` 和 [生成的 OpenAPI 契约](frontend/src/api/openapi.json)。
 
 ## 代码结构
 
@@ -129,6 +159,23 @@ frontend/e2e/        浏览器测试
 ```
 
 采集器输出标准样本、指标状态和日志事件。数据不可用时保留缺口与原因；指标来源或范围变化时需明确标记。修改指标定义时，同步检查实时曲线、档案、报告和对比功能。
+
+设备 Provider 负责发现、应用身份与采集准备；Collector 读取设备数据；SessionRunner 处理生命周期、持久化和事件推送。SQLite 中的样本与状态事件共同生成完整时间轴，图表缺口不能用日志文字猜测或补零。报告与会话对比复用后端定义及汇总，前端只负责展示与交互。项目使用单个本地服务，不包含远程采集节点或产品 Mock 模式；测试替身位于 `tests/`。
+
+## 文档与验证材料
+
+| 内容 | 维护位置 |
+| --- | --- |
+| 安装、设备连接、日常操作和排障 | [使用指南](GETTING_STARTED.md) |
+| 指标范围、单位、计算公式和缺口规则 | [指标说明](docs/metrics.md) |
+| 系统要求、机型矩阵和已知限制 | [兼容性与验证范围](docs/compatibility.md) |
+| 按日期记录的验证结果及验收步骤 | [验证记录](docs/validation.md) |
+| 用户可感知的功能和行为变化 | [更新日志](CHANGELOG.md) |
+| 可复用的最小设备输入 | `tests/fixtures/`；Android 来源见 [夹具说明](tests/fixtures/android/README.md) |
+
+公开 `docs/` 文件由根 `.gitignore` 的白名单管理；新增公开文档时同步修改规则并补文档入口。设计草稿、实施计划、诊断原件和代理记录放在被忽略的 `docs/local/` 或 `.superpowers/`，不作为当前功能说明。生成报告、截图、数据库和本地配置也不提交。
+
+每条验证记录写明日期、代码提交或补丁标识、主机/设备/依赖版本、命令与场景、结果、跳过项和未验证范围。自动化通过、真机能采样、精度对照和稳定性验证分别记录。保留历史结果，不把旧测试数量改成当前数量；记录不完整时明确缺失信息，不补写未经验证的结论。脱敏后确有回归价值的最小样本才进入夹具目录。
 
 ## Pull Request
 

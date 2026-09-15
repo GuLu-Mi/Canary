@@ -4,7 +4,7 @@ import { CHART_DEFINITIONS, isHiddenMetric, prettyMetricName } from "./metrics";
 describe("metric definitions", () => {
   it("keeps CPU and network labels, units and chart behavior", () => {
     expect(CHART_DEFINITIONS.cpu_usage).toMatchObject({ title: "CPU 使用率", unit: "%" });
-    expect(CHART_DEFINITIONS.app_network_kbps).toMatchObject({ title: "网络", unit: "KB/s", padTrailingZeroGap: true });
+    expect(CHART_DEFINITIONS.app_network_kbps).toMatchObject({ title: "网络", unit: "KiB/s", padTrailingZeroGap: true });
     expect(CHART_DEFINITIONS.app_energy_impact).toMatchObject({ title: "应用累计耗电", unit: "分", hideExtrema: true });
   });
 

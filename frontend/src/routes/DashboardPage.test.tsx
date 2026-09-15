@@ -151,6 +151,89 @@ async function selectApp() {
  await waitFor(()=>expect(screen.getByRole("checkbox",{name:"CPU"})).toBeChecked());
 }
 
+describe("foreground application detection", () => {
+  function setupDetection(detect: (request: Request) => Promise<Response>, devices = [
+    { device_id: "android-1", platform: "android", name: "Android A", os_version: "14" },
+  ]) {
+    const fetchMock = mockDashboardApi({ devices });
+    const original = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async input => {
+      const request = input as Request;
+      if (new URL(request.url).pathname.endsWith("/foreground-app")) return detect(request);
+      return original(input);
+    });
+    render(<DashboardPage />, { wrapper });
+    return fetchMock;
+  }
+
+  const detected = (deviceId = "android-1") => jsonResponse({
+    device_id: deviceId, status: "detected", checked_at: "2026-09-15T00:00:00Z",
+    app: { app_id: "com.detected.app", name: "Detected App", user_id: 0, uid: 10042 },
+  });
+
+  it("detects only on click and submits an app missing from the installed-app picker", async () => {
+    const fetchMock = setupDetection(async () => detected());
+    const button = await screen.findByRole("button", { name: "检测当前应用" });
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(fetchMock.mock.calls.filter(([r]) => (r as Request).url.endsWith("/foreground-app"))).toHaveLength(0);
+    fireEvent.click(button);
+    await screen.findByRole("button", { name: "Detected App" });
+    fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([r]) => (r as Request).method === "POST")).toBe(true));
+    const request = fetchMock.mock.calls.map(([r]) => r as Request).find(r => r.method === "POST" && r.url.endsWith("/api/sessions"))!;
+    expect(await request.clone().json()).toMatchObject({ app_id: "com.detected.app", device_id: "android-1", user_id: 0 });
+  });
+
+  it("preserves a manual selection when detection fails", async () => {
+    setupDetection(async () => jsonResponse({ device_id: "android-1", status: "not_found", reason_code: "home_screen", message: "请打开目标应用", checked_at: "now", app: null }));
+    await selectApp();
+    fireEvent.click(screen.getByRole("button", { name: "检测当前应用" }));
+    await screen.findByText("请打开目标应用");
+    expect(screen.getByRole("button", { name: "Example App" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "开始采集" })).toBeEnabled();
+  });
+
+  it("blocks starting while detecting and ignores completion after manual selection", async () => {
+    let finish!: (response: Response) => void;
+    setupDetection(() => new Promise(resolve => { finish = resolve; }));
+    await selectApp();
+    fireEvent.click(screen.getByRole("button", { name: "检测当前应用" }));
+    await screen.findByRole("button", { name: "检测中…" });
+    expect(screen.getByRole("button", { name: "开始采集" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Example App" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Example App/ }));
+    await act(async () => finish(detected()));
+    expect(screen.getByRole("button", { name: "Example App" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Detected App" })).not.toBeInTheDocument();
+  });
+
+  it("discards a result after switching devices, including switching back", async () => {
+    let finish!: (response: Response) => void;
+    setupDetection(() => new Promise(resolve => { finish = resolve; }), [
+      { device_id: "android-1", platform: "android", name: "Android A", os_version: "14" },
+      { device_id: "android-2", platform: "android", name: "Android B", os_version: "14" },
+    ]);
+    const detect = await screen.findByRole("button", { name: "检测当前应用" });
+    await waitFor(() => expect(detect).toBeEnabled());
+    fireEvent.click(detect);
+    await screen.findByRole("button", { name: "检测中…" });
+    fireEvent.click(screen.getByRole("button", { name: /Android A ·/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Android B/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Android B ·/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /Android A/ }));
+    await act(async () => finish(detected()));
+    expect(screen.queryByRole("button", { name: "Detected App" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "请选择应用" })).toBeInTheDocument();
+  });
+
+  it("keeps manual selection available on older iOS", async () => {
+    setupDetection(async () => detected(), [{ device_id: "old", platform: "ios", name: "Old iPhone", os_version: "16.7" }]);
+    await selectApp();
+    expect(screen.getByRole("button", { name: "检测当前应用" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "开始采集" })).toBeEnabled();
+  });
+});
+
 describe("DashboardPage", () => {
   it("lets Android users choose metrics immediately and starts without capability probing or preflight", async () => {
     const fetchMock = mockDashboardApi({
@@ -216,7 +299,7 @@ describe("DashboardPage", () => {
     ).toEqual(names);
     expect(screen.queryByText(/电池温度/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("告警设置", { exact: true }));
-    fireEvent.change(screen.getByLabelText("内存占用告警阈值（MB）"), { target: { value: "900" } });
+    fireEvent.change(screen.getByLabelText("内存占用告警阈值（MiB）"), { target: { value: "900" } });
     await selectApp();
     fireEvent.click(screen.getByRole("button", { name: "开始采集" }));
     await screen.findByRole("button", { name: "停止采集" });

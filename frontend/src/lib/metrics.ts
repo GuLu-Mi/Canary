@@ -16,10 +16,10 @@ export const CHART_DEFINITIONS: Record<
   }
 > = {
   cpu_usage: { title: "CPU 使用率", unit: "%", order: 10, scope: "main_process" },
-  phys_footprint_mb: { title: "内存占用", unit: "MB", order: 20, meaning: "Footprint", scope: "main_process" },
-  resident_size_mb: { title: "常驻内存", unit: "MB", order: 30, meaning: "RSS", scope: "main_process" },
+  phys_footprint_mb: { title: "内存占用", unit: "MiB", order: 20, meaning: "Footprint", scope: "main_process" },
+  resident_size_mb: { title: "常驻内存", unit: "MiB", order: 30, meaning: "RSS", scope: "main_process" },
   app_fps: { title: "屏幕帧率", unit: "FPS", order: 40, scope: "device", context: "设备屏幕", selectionScope: "" },
-  app_network_kbps: { title: "网络", unit: "KB/s", order: 50, scope: "main_process", padTrailingZeroGap: true },
+  app_network_kbps: { title: "网络", unit: "KiB/s", order: 50, scope: "main_process", padTrailingZeroGap: true },
   android_cpu_usage: { title: "CPU 使用率", unit: "%", order: 10, scope: "main_process" },
   android_pss_mib: { title: "内存占用", unit: "MiB", order: 20, meaning: "PSS", scope: "main_process" },
   android_rss_mib: { title: "常驻内存", unit: "MiB", order: 30, meaning: "RSS", scope: "main_process" },

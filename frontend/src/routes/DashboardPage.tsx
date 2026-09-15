@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { apiClient, assertOk } from "../api/client";
 import type {
+  AppInfo,
   CompareResult,
   SessionCreateRequest,
   SessionDetail,
@@ -19,6 +20,7 @@ import {
 import { TunnelSetupNotice } from "../components/TunnelSetupNotice";
 import { ToastHost } from "../components/ToastHost";
 import { useApps } from "../hooks/useApps";
+import { useForegroundApp } from "../hooks/useForegroundApp";
 import { memoryThresholdLabel, metricOptionsForPlatform } from "../lib/metrics";
 import { useBootstrap } from "../hooks/useBootstrap";
 import { useCollectionLock } from "../hooks/useCollectionLock";
@@ -211,8 +213,26 @@ export default function DashboardPage() {
     Number.parseInt(selectedDevice?.os_version ?? "", 10) >= 17;
   const devicesSearching = refreshingDevices || devicesQuery.isFetching;
   const appsQuery = useApps(selectedDeviceUdid || null, detailMode === "home" && !collectionLocked);
-  const apps = selectedDeviceUdid ? (appsQuery.data?.apps ?? []) : [];
+  const onAppDetected = useCallback((app: AppInfo) => {
+    setSelectedBundleId(app.app_id);
+    setBundleSearch("");
+    setCreationError(null);
+  }, []);
+  const foreground = useForegroundApp(selectedDeviceUdid, detailMode === "home" && !collectionLocked, onAppDetected);
+  const apps = useMemo(() => {
+    const listed = selectedDeviceUdid ? (appsQuery.data?.apps ?? []) : [];
+    const detected = foreground.app;
+    if (!detected) return listed;
+    const match = listed.find(app => app.app_id === detected.app_id && app.user_id === detected.user_id);
+    const resolved = match && match.name !== match.app_id ? match : detected;
+    return [...listed.filter(app => app.app_id !== detected.app_id), resolved];
+  }, [selectedDeviceUdid, appsQuery.data, foreground.app]);
   const userId = apps.find(app => app.app_id === selectedBundleId)?.user_id ?? appsQuery.data?.user_id;
+  const detectBlockedReason = !selectedDevice ? "先选择设备"
+    : selectedDevice.state !== "ready" ? "请先连接并授权设备"
+    : selectedDevice.platform === "ios" && Number.parseInt(selectedDevice.os_version ?? "0", 10) < 17
+      ? "当前应用检测需要 iOS 17 或更高版本，可手动选择应用"
+    : needsTunnel ? "请先启动 iOS 开发服务隧道" : undefined;
   const initializedPlatform = useRef<string | null>(null);
   useEffect(() => {
     const platform = selectedDevice?.platform;
@@ -303,6 +323,7 @@ export default function DashboardPage() {
   usePageExitStop(detail, detailMode, stopping);
 
   const handleDeviceChange = (nextDevice: string) => {
+    if (nextDevice !== selectedDeviceUdid) foreground.cancel();
     setSelectedDeviceUdid((currentDevice) => {
       if (currentDevice !== nextDevice) {
         setSelectedBundleId("");
@@ -310,6 +331,11 @@ export default function DashboardPage() {
       }
       return nextDevice;
     });
+  };
+
+  const handleBundleChange = (appId: string) => {
+    foreground.cancel();
+    setSelectedBundleId(appId);
   };
 
   const handleMetricToggle = (value: MetricOptionValue, checked: boolean) => {
@@ -408,7 +434,7 @@ export default function DashboardPage() {
   };
 
   const startSession = async () => {
-    if (collectionLocked || !selectedMetrics.length || needsTunnel || preparationReason) return;
+    if (collectionLocked || foreground.isPending || !selectedMetrics.length || needsTunnel || preparationReason) return;
     setCreationError(null);
     setDetailError(null);
     setFrozen(false);
@@ -667,9 +693,16 @@ export default function DashboardPage() {
                   appsLoading={appsQuery.isLoading}
                   appNamesLoading={appsQuery.data?.names_loading}
                   appsError={appsQuery.isError}
+                  detectingApp={foreground.isPending}
+                  detectBlockedReason={detectBlockedReason}
+                  detectionMessage={foreground.feedback?.status === "detected"
+                    ? "已通过检测选中当前应用"
+                    : foreground.feedback?.message}
+                  detectionFailed={Boolean(foreground.feedback && foreground.feedback.status !== "detected")}
+                  onDetectApp={() => { if (!detectBlockedReason) void foreground.detect(); }}
                   locked={collectionLocked}
                   onDeviceChange={handleDeviceChange}
-                  onBundleChange={setSelectedBundleId}
+                  onBundleChange={handleBundleChange}
                   onBundleSearchChange={setBundleSearch}
                   onSessionNameChange={setSessionName}
                   onDurationSecChange={setDurationSec}

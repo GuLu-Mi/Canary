@@ -1,6 +1,7 @@
 import type { components } from "./schema";
 
 export type AppInfo = components["schemas"]["AppInfo"];
+export type ForegroundAppResponse = components["schemas"]["ForegroundAppResponse"];
 export type DashboardState = components["schemas"]["DashboardState"];
 export type DeviceInfo = components["schemas"]["DeviceInfo"];
 export type SessionSummary = components["schemas"]["SessionSummary"];

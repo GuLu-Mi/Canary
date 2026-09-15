@@ -12,6 +12,16 @@ import uuid
 from ..adapters.adb import checked
 
 FRAME_SOURCE = "android.surfaceflinger.frametimeline"
+
+
+class ScreenFrameUnavailableError(RuntimeError):
+    """The required collection capability is absent."""
+
+
+class ScreenFrameCleanupError(RuntimeError):
+    """A replacement trace must not start while prior ownership is uncertain."""
+
+
 TRACE_CONFIG = f"""buffers {{ size_kb: 4096 fill_policy: RING_BUFFER }}
 data_sources {{ config {{ name: "{FRAME_SOURCE}" }} }}
 builtin_data_sources {{ snapshot_interval_ms: 1000 }}
@@ -84,7 +94,7 @@ class ScreenFrameSource:
 
     def command(self):
         if not self.adb.path:
-            raise RuntimeError("未找到 ADB，无法采集屏幕帧率")
+            raise ScreenFrameUnavailableError("未找到 ADB，无法采集屏幕帧率")
         # traced cannot inherit adbd's output socket on production Android.
         # A native pipe is accepted and keeps the trace off device storage.
         # Detach uses a private key so cleanup never targets another trace.
@@ -144,7 +154,7 @@ class ScreenFrameSource:
         try:
             available = checked(await self.adb.shell(self.serial, ["perfetto", "--query"], timeout_sec=5))
             if FRAME_SOURCE not in available:
-                raise RuntimeError("当前系统未提供屏幕帧率数据，需要 Android 12 或更新版本并支持 FrameTimeline")
+                raise ScreenFrameUnavailableError("当前系统未提供屏幕帧率数据，需要 Android 12 或更新版本并支持 FrameTimeline")
             await self.synchronize_clock()
             if self.stopping:
                 return
@@ -162,7 +172,10 @@ class ScreenFrameSource:
                 yield self._sample(window)
         finally:
             self._reading_samples = False
-            await self.close()
+            try:
+                await self.close()
+            except (RuntimeError, OSError, ValueError) as exc:
+                raise ScreenFrameCleanupError(str(exc)) from exc
 
     def _sample(self, window):
         at = self.to_host_time(window.end_boottime_ns)

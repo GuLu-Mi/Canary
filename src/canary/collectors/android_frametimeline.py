@@ -18,6 +18,10 @@ SECOND = 1_000_000_000
 class FrameTimelineError(ValueError):
     """The trace cannot safely provide screen presentation rates."""
 
+    def __init__(self, message, **metadata):
+        super().__init__(message)
+        self.metadata = metadata
+
 
 @dataclass(frozen=True)
 class FrameWindow:
@@ -204,7 +208,11 @@ class FrameTimelineDecoder:
         if self._global_discard_baseline is None:
             self._global_discard_baseline = global_discards
         elif any(value > self._global_discard_baseline[field] for field, value in global_discards.items()):
-            raise FrameTimelineError("FrameTimeline 全局丢弃计数增长，无法确认本次采集数据完整性")
+            raise FrameTimelineError(
+                "FrameTimeline 全局丢弃计数增长，无法确认本次采集数据完整性",
+                global_discard_before=self._global_discard_baseline,
+                global_discard_after=global_discards,
+            )
         for field, value in _fields(data):
             if field in (10, 14) and _int(value, "trace stats"):
                 raise FrameTimelineError(f"FrameTimeline trace stats 字段 {field} 报告数据丢失或刷新失败")

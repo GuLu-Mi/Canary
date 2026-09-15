@@ -166,6 +166,19 @@ class AppMetadataResponse(BaseModel):
     message: str | None = None
 
 
+ForegroundAppStatus = Literal["detected", "not_found", "ambiguous", "needs_action", "unsupported", "error"]
+
+
+class ForegroundAppResponse(BaseModel):
+    device_id: str
+    status: ForegroundAppStatus
+    app: AppInfo | None = None
+    reason_code: str | None = None
+    message: str | None = None
+    checked_at: str
+    source: str | None = None
+
+
 class CompareMetric(BaseModel):
     left_avg: float | None = None
     right_avg: float | None = None
