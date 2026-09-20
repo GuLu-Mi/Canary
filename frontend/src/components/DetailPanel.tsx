@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import type { SessionDetail } from "../api/types";
 import { formatDuration, parseTimestamp, formatTimestamp } from "../lib/format";
 import { InitialTargetDetails } from "./InitialTargetDetails";
 import { ReportExportMenu } from "./ReportExportMenu";
+import { ReportSummary } from "./ReportSummary";
 import { statusLabel } from "../lib/status";
 import { AlertsPanel } from "./AlertsPanel";
 import { LogsPanel } from "./LogsPanel";
@@ -52,9 +54,9 @@ export function DetailPanel({
     <section id="session-detail-view" className="detail-page">
       {!collectionLocked && actionMode === "start" ? (
         <div className="detail-navigation">
-          <a className="back-link" href="/reports">
+          <Link className="back-link" to="/reports">
             <span aria-hidden="true">←</span> 返回会话档案
-          </a>
+          </Link>
           <ReportExportMenu key={session.id} sessionId={session.id} />
         </div>
       ) : null}
@@ -83,6 +85,9 @@ export function DetailPanel({
         <p className="inline-error" role="alert">
           {session.error_message}
         </p>
+      ) : null}
+      {!detail.live && !collectionLocked && actionMode === "start" ? (
+        <ReportSummary detail={detail} />
       ) : null}
       <MetricChartGrid key={session.id} detail={detail} />
       <div

@@ -64,6 +64,16 @@ def test_session_tunnel_preflight_uses_configured_python(client):
     assert client.app.state.runtime.db.list_sessions() == []
 
 
+def test_bootstrap_does_not_wait_for_device_discovery(client):
+    # A broken or slow USB provider must not prevent loading the capture form.
+    with patch.object(client.app.state.runtime.sessions, "discover", AsyncMock(side_effect=RuntimeError("USB scan stalled"))):
+        response = client.get("/api/bootstrap")
+    assert response.status_code == 200
+    assert response.json()["app_name"] == "Canary"
+    assert "tunneld_running" in response.json()
+    assert client.get("/api/devices").json()["devices"]
+
+
 @pytest.mark.parametrize("download", [False, True])
 def test_report_renders_current_session_without_changing_saved_html(client, download):
     runtime = client.app.state.runtime

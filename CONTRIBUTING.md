@@ -68,7 +68,7 @@ CANARY_TEST_REPORT_BROWSER=1 uv run --no-sync python -m pytest tests/test_report
 npm --prefix frontend run dev
 ```
 
-开发页面地址为 `http://127.0.0.1:5173`，API 和 WebSocket 代理到 `8000`。修改后端端口时，需同步调整 `frontend/vite.config.ts` 和 `frontend/.env.development` 中的报告地址。
+开发页面地址为 `http://127.0.0.1:5173`，API 和 WebSocket 代理到 `18000`。修改后端端口时，需同步调整 `frontend/vite.config.ts` 和 `frontend/.env.development` 中的报告地址。
 
 ### 依赖审计
 
@@ -98,7 +98,7 @@ CANARY_PORT=8001
 | 变量 | 默认值 / 用途 |
 | --- | --- |
 | `CANARY_HOST` | `127.0.0.1` |
-| `CANARY_PORT` | `8000` |
+| `CANARY_PORT` | `18000` |
 | `CANARY_API_TOKEN` | 默认不启用；设置后对受保护的 API 和 WebSocket 请求校验令牌，见下节 |
 | `CANARY_DATA_DIR` | 项目 `data/`，存放 SQLite 数据库 |
 | `CANARY_ARTIFACTS_DIR` | 项目 `artifacts/`，报告位于其 `reports/` 子目录 |
@@ -120,13 +120,13 @@ ADB / aapt2 按显式配置、PATH、Android SDK 环境变量、macOS 默认 SDK
 浏览器首次访问：
 
 ```text
-http://127.0.0.1:8000/?token=YOUR_TOKEN
+http://127.0.0.1:18000/?token=YOUR_TOKEN
 ```
 
 前端将令牌保存在当前标签页的 `sessionStorage` 中，并为 API 请求添加 Bearer 认证，为 WebSocket 添加 `token` 查询参数。HTTP API 调用示例：
 
 ```bash
-curl -H 'Authorization: Bearer YOUR_TOKEN' http://127.0.0.1:8000/api/devices
+curl -H 'Authorization: Bearer YOUR_TOKEN' http://127.0.0.1:18000/api/devices
 ```
 
 更换令牌前先停止采集。修改配置并重启服务后，在原标签页的浏览器开发者工具 Console 执行以下命令，再访问带新令牌的地址；仅修改地址不会覆盖已缓存的旧令牌。

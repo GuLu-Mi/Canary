@@ -60,7 +60,7 @@ class Settings:
         settings = cls(
             app_name=os.getenv("CANARY_NAME", "Canary"),
             host=os.getenv("CANARY_HOST", "127.0.0.1"),
-            port=int(os.getenv("CANARY_PORT", "8000")),
+            port=int(os.getenv("CANARY_PORT", "18000")),
             base_dir=root,
             data_dir=data_dir,
             artifacts_dir=artifacts_dir,

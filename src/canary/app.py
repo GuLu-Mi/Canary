@@ -112,8 +112,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def dashboard_state(request: Request) -> DashboardState:
         rt_instance = rt(request)
         tunneld_running = await rt_instance.sessions.tunneld_running()
+        # Device discovery can wait on USB/ADB timeouts. The capture page loads
+        # provider status and devices separately through /api/devices.
         return DashboardState(
-            providers=(await rt_instance.sessions.discover()).providers,
             app_name=app_settings.app_name,
             adapter_mode=rt_instance.adapter.mode,
             tunneld_running=tunneld_running,

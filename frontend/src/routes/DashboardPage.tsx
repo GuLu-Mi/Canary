@@ -434,7 +434,7 @@ export default function DashboardPage() {
   };
 
   const startSession = async () => {
-    if (collectionLocked || foreground.isPending || !selectedMetrics.length || needsTunnel || preparationReason) return;
+    if (!bootstrapReady || collectionLocked || foreground.isPending || !selectedMetrics.length || needsTunnel || preparationReason) return;
     setCreationError(null);
     setDetailError(null);
     setFrozen(false);
@@ -630,7 +630,7 @@ export default function DashboardPage() {
                 连接设备，选择应用，记录一次完整的性能表现。
               </p>
             </div>
-            {bootstrapReady ? (
+            {!bootstrapQuery.isError ? (
               <div className="setup-grid">
                 <aside className="setup-intro">
                   <ol>
@@ -651,11 +651,11 @@ export default function DashboardPage() {
                     id="refresh-devices-btn"
                     className="quiet-btn"
                     type="button"
-                    disabled={collectionLocked || devicesSearching}
+                    disabled={!bootstrapReady || collectionLocked || devicesSearching}
                     aria-busy={devicesSearching}
                     onClick={refreshDevices}
                   >
-                    {devicesSearching ? "正在查找…" : "刷新设备 ↻"}
+                    {!bootstrapReady ? "正在检查连接…" : devicesSearching ? "正在查找…" : "刷新设备 ↻"}
                   </button>
                   {devicesQuery.data?.providers.filter(provider=>provider.state!=="ready").map(provider=><div role="status" key={provider.platform}><p>{provider.platform === "android" ? "Android" : "iOS"}：{provider.message}</p>{provider.command ? <code>{provider.command}</code> : null}</div>)}
                   {devicesQuery.isError ? (
@@ -677,10 +677,11 @@ export default function DashboardPage() {
                     ) : null
                   }
                   startBlockedReason={
-                    needsTunnel ? "启动隧道后，点击上方重新检查连接" : preparationReason
+                    !bootstrapReady ? "连接检查完成后即可开始采集" : needsTunnel ? "启动隧道后，点击上方重新检查连接" : preparationReason
                   }
                   error={creationError}
                   devices={devices}
+                  devicesLoading={!bootstrapReady || devicesSearching}
                   apps={apps}
                   selectedDeviceUdid={selectedDeviceUdid}
                   selectedBundleId={selectedBundleId}
@@ -713,24 +714,15 @@ export default function DashboardPage() {
                 />
               </div>
             ) : (
-              <div
-                className="empty"
-                role={bootstrapQuery.isError ? "alert" : "status"}
-              >
-                {bootstrapQuery.isError ? (
-                  <>
-                    <p>无法连接本地服务，请确认 Canary 已启动。</p>
-                    <button
-                      className="secondary-btn"
-                      type="button"
-                      onClick={() => void bootstrapQuery.refetch()}
-                    >
-                      重试
-                    </button>
-                  </>
-                ) : (
-                  "正在连接本地服务…"
-                )}
+              <div className="empty" role="alert">
+                <p>无法连接本地服务，请确认 Canary 已启动。</p>
+                <button
+                  className="secondary-btn"
+                  type="button"
+                  onClick={() => void bootstrapQuery.refetch()}
+                >
+                  重试
+                </button>
               </div>
             )}
           </section>

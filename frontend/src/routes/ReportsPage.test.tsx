@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ThemeProvider } from "../theme";
 import type { ReactNode } from "react";
@@ -15,7 +16,7 @@ function wrapper({ children }: { children: ReactNode }) {
   });
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider>{children}</ThemeProvider>
+      <MemoryRouter><ThemeProvider>{children}</ThemeProvider></MemoryRouter>
     </QueryClientProvider>
   );
 }

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { ThemePicker } from "../theme";
 
 export function AppShell({
@@ -84,9 +85,9 @@ export function AppShell({
                 {content}
               </button>
             ) : (
-              <a key={item.id} {...attrs} href={item.href}>
+              <Link key={item.id} {...attrs} to={item.href}>
                 {content}
-              </a>
+              </Link>
             );
           })}
         </nav>

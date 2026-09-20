@@ -1,4 +1,5 @@
 import type { SessionSummary } from "../api/types";
+import { Link } from "react-router-dom";
 import { formatDuration, parseTimestamp, formatTimestamp } from "../lib/format";
 import { statusLabel } from "../lib/status";
 
@@ -13,9 +14,9 @@ export function ReportsList({
     return (
       <div id="reports-empty" className="empty">
         <p>还没有采集报告</p>
-        <a className="secondary-link" href="/">
+        <Link className="secondary-link" to="/">
           创建第一次采集
-        </a>
+        </Link>
       </div>
     );
   const groups = new Map<string, SessionSummary[]>();
@@ -50,9 +51,9 @@ export function ReportsList({
               return (
                 <article className="report-entry" key={session.id}>
                   <div>
-                    <a className="session-open" href={href}>
+                    <Link className="session-open" to={href}>
                       {session.session_name || "未命名采集"}
-                    </a>
+                    </Link>
                     <div className="session-meta">
                       {started !== null ? (
                         <span>
@@ -75,9 +76,9 @@ export function ReportsList({
                     </p>
                   </div>
                   <div className="report-entry-actions">
-                    <a className="report-view-link" href={href}>
+                    <Link className="report-view-link" to={href}>
                       查看详情
-                    </a>
+                    </Link>
                     <button
                       className="quiet-btn report-delete-btn"
                       type="button"

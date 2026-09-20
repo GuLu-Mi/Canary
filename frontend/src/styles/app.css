@@ -586,6 +586,46 @@ input.search-select-input {
 .session-status.error {
   color: var(--cs-red);
 }
+.report-summary {
+  margin-bottom: 28px;
+}
+.report-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 14px;
+  margin: 0;
+}
+.report-summary-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--cs-line);
+  border-radius: 16px;
+  background: var(--cs-surface);
+}
+.report-summary-card dt {
+  margin-bottom: 26px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--cs-ink);
+}
+.report-summary-card dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.report-summary-value {
+  font-size: 28px;
+  line-height: 1.3;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.6px;
+}
+.report-summary-card .report-summary-note {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--cs-muted);
+}
 .performance-tracks {
   border: 1px solid var(--cs-grid);
   border-radius: 11px;

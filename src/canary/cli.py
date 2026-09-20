@@ -12,7 +12,7 @@ from .settings import DEFAULT_BASE_DIR
 
 def _ask_port() -> str:
     while True:
-        value = input("  Port / 端口 [8000]: ").strip() or "8000"
+        value = input("  Port / 端口 [18000]: ").strip() or "18000"
         if value.isascii() and value.isdigit() and 1 <= int(value) <= 65535:
             return str(int(value))
         print("    Please enter a port from 1 to 65535 / 请输入 1–65535 的端口")

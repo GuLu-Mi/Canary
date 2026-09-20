@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BrowserRouter } from "react-router-dom";
 import {
   act,
   cleanup,
@@ -22,7 +23,7 @@ function wrapper({ children }: { children: ReactNode }) {
   });
   return (
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider>{children}</ThemeProvider>
+      <BrowserRouter><ThemeProvider>{children}</ThemeProvider></BrowserRouter>
     </QueryClientProvider>
   );
 }
@@ -475,6 +476,26 @@ describe("DashboardPage", () => {
     expect(paths).not.toContain("/api/nodes");
   });
 
+  it("lets users configure a task while initialization is still pending", async () => {
+    const fetchMock = mockDashboardApi();
+    const respond = fetchMock.getMockImplementation()!;
+    let finishRequest!: () => void;
+    const pending = new Promise<void>((resolve) => { finishRequest = resolve; });
+    fetchMock.mockImplementation(async (input) => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (new URL(request.url).pathname === "/api/bootstrap") await pending;
+      return respond(input);
+    });
+    render(<DashboardPage />, { wrapper });
+    const name = screen.getByPlaceholderText("例如：5.7版本");
+    fireEvent.change(name, { target: { value: "先填写任务" } });
+    expect(name).toHaveValue("先填写任务");
+    expect(screen.getByRole("button", { name: "开始采集" })).toBeDisabled();
+    await act(async () => finishRequest());
+    await waitFor(() => expect(screen.getByRole("button", { name: "刷新设备 ↻" })).toBeEnabled());
+    expect(name).toHaveValue("先填写任务");
+  });
+
   it("keeps creation separate from reports and places start in the form", async () => {
     mockDashboardApi();
     render(<DashboardPage />, { wrapper });
@@ -495,7 +516,7 @@ describe("DashboardPage", () => {
     expect(
       await screen.findByRole("button", { name: "开始采集" }),
     ).toBeDisabled();
-    expect(screen.getByText("连接设备后刷新")).toBeInTheDocument();
+    expect(await screen.findByText("连接设备后刷新")).toBeInTheDocument();
   });
 
   it("starts a session with the selected device and renders live detail controls", async () => {
@@ -618,11 +639,14 @@ describe("DashboardPage", () => {
       "href",
       "/reports",
     );
-    expect(screen.getByText("测试 iPhone")).toBeInTheDocument();
+    const reportSummary = screen.getByRole("region", { name: "报告总结" });
+    expect(reportSummary).toHaveTextContent("测试 iPhone");
+    expect(reportSummary.compareDocumentPosition(screen.getByRole("heading", { name: "性能轨道" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText(/抖音/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "创建采集任务" }));
     expect(await screen.findByPlaceholderText("例如：5.7版本")).toBeVisible();
     expect(screen.queryByText("性能轨道")).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "报告总结" })).not.toBeInTheDocument();
   });
 
   it("keeps a stop control if the initial detail request fails after creation", async () => {

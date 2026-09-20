@@ -15,11 +15,11 @@ def test_wizard_writes_usable_local_configuration(tmp_path):
         cli.main()
     env_file = tmp_path / ".env"
     assert env_file.exists()
-    assert dotenv_values(env_file) == {"CANARY_HOST": "127.0.0.1", "CANARY_PORT": "8000"}
+    assert dotenv_values(env_file) == {"CANARY_HOST": "127.0.0.1", "CANARY_PORT": "18000"}
     with patch.dict("os.environ", {}, clear=True):
         settings = Settings.from_env(tmp_path)
     assert settings.host == "127.0.0.1"
-    assert settings.port == 8000
+    assert settings.port == 18000
 
 
 def test_wizard_respects_declined_overwrite(tmp_path):

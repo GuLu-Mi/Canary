@@ -12,6 +12,7 @@ export type SessionActionMode = "start" | "stop" | "stopping";
 
 export function SessionForm({
   devices,
+  devicesLoading = false,
   apps,
   selectedDeviceUdid,
   selectedBundleId,
@@ -44,6 +45,7 @@ export function SessionForm({
   onAction,
 }: {
   devices: DeviceInfo[];
+  devicesLoading?: boolean;
   apps: AppInfo[];
   selectedDeviceUdid: string;
   selectedBundleId: string;
@@ -102,6 +104,7 @@ export function SessionForm({
           <span>设备</span>
           <DevicePicker
             devices={devices}
+            loading={devicesLoading}
             value={selectedDeviceUdid}
             locked={locked}
             onChange={onDeviceChange}
@@ -234,7 +237,7 @@ export function SessionForm({
       <div className="setup-actions">
         <span className="muted">
           {!selectedDeviceUdid
-            ? "连接设备后刷新"
+            ? devicesLoading ? "正在查找设备，可先填写采集配置" : "连接设备后刷新"
             : !selectedMetrics.length
               ? "至少选择一项采集指标"
               : startBlockedReason || "采集数据与报告保存在本机"}
