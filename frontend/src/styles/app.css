@@ -617,6 +617,8 @@ input.search-select-input {
 .report-summary-value {
   font-size: 28px;
   line-height: 1.3;
+  /* Reserve two lines so longer values do not move the charts below. */
+  min-height: 2.6em;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -.6px;
@@ -624,6 +626,8 @@ input.search-select-input {
 .report-summary-card .report-summary-note {
   margin-top: 8px;
   font-size: 13px;
+  line-height: 1.5;
+  min-height: 3em;
   color: var(--cs-muted);
 }
 .performance-tracks {
@@ -695,11 +699,11 @@ input.search-select-input {
 }
 .metric-track {
   --track-readout-height: 224px;
-  --track-chart-height: 164px;
+  --track-chart-height: 184px;
   display: grid;
   grid-template-columns: 210px minmax(0, 1fr);
   /* Text wraps inside its reserved area; live readings never size the row. */
-  grid-template-rows: max(var(--track-readout-height), var(--track-chart-height));
+  grid-template-rows: max(var(--track-readout-height), calc(var(--track-chart-height) + 34px));
   border-bottom: 1px solid var(--cs-grid);
 }
 .metric-track[data-metric="android_uid_total_kibps"] {
@@ -766,6 +770,49 @@ input.search-select-input {
   width: 100%;
   height: var(--track-chart-height);
   min-width: 0;
+  touch-action: pan-y;
+}
+.metric-echart[data-zoomed="true"] { cursor: grab; }
+.metric-echart.is-panning { cursor: grabbing; }
+.track-chart { min-width: 0; }
+.track-navigation {
+  height: 34px;
+  padding: 5px 12px 3px 55px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.track-range {
+  color: var(--cs-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.track-navigation-actions { display: flex; gap: 4px; }
+.track-navigation-actions button {
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 3px 7px;
+  border: 1px solid var(--cs-line);
+  border-radius: 5px;
+  background: var(--cs-surface);
+  white-space: nowrap;
+}
+.track-navigation-actions button:hover:not(:disabled) { background: var(--cs-tint); }
+.track-navigation-actions .track-reset { margin: 0; min-height: 0; }
+.track-navigation-actions .track-reset:disabled { visibility: visible; }
+@media (max-width: 1100px) {
+  .track-navigation { height: 62px; flex-direction: column; align-items: flex-start; padding-left: 55px; gap: 3px; }
+  .track-navigation-actions { align-self: flex-end; }
+  .metric-track { grid-template-rows: max(var(--track-readout-height), calc(var(--track-chart-height) + 62px)); }
+}
+@media (max-width: 600px) {
+  .performance-tracks .metric-track { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--track-readout-height) calc(var(--track-chart-height) + 62px); }
+  .track-readout { border-right: 0; }
+  .track-navigation { padding-left: 16px; }
+  .track-navigation-actions { align-self: flex-start; }
+  .track-navigation-actions button { padding: 3px 5px; }
 }
 .track-empty {
   height: var(--track-chart-height);

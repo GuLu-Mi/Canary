@@ -1,6 +1,7 @@
 import * as echarts from "echarts";
 import type { EChartsOption } from "echarts";
 import { useEffect, useRef, type KeyboardEventHandler } from "react";
+import { panViewRange, type ViewRange } from "../lib/chart-navigation";
 
 /**
  * dataZoom 缩放回调。
@@ -19,6 +20,8 @@ export type VisibleRangeAdaptor = (
 interface EChartProps {
   className?: string;
   option: EChartsOption;
+  /** Refresh slider colors only when their theme changes, retaining the live window. */
+  navigationStyleKey?: string;
   onVisibleRangeChange?: VisibleRangeAdaptor;
   /**
    * 可视区下限（秒）。设置后，当 X 轴可视区已收缩到该值时，
@@ -26,7 +29,7 @@ interface EChartProps {
    * 拦截，避免 ECharts 在触底状态下把窗口沿轴平移（这是 ECharts dataZoom
    * minValueSpan 触底时的默认行为，非预期）。
    *
-   * 仅 Option / Alt + 滚轮缩放；普通滚轮保留页面滚动。
+   * Option / Alt + 滚轮缩放；横滑 / Shift + 滚轮平移，普通纵向滚轮翻页。
    * 该值应与业务在 dataZoom.minValueSpan 上设的下限保持一致。
    */
   minVisibleSec?: number;
@@ -90,6 +93,7 @@ function adaptVisibleRange(
 export function EChart({
   className,
   option,
+  navigationStyleKey,
   onVisibleRangeChange,
   minVisibleSec,
   cursor,
@@ -108,9 +112,12 @@ export function EChart({
   rangeCallbackRef.current = onViewRangeChange;
   const cursorCallbackRef = useRef(onCursorChange);
   cursorCallbackRef.current = onCursorChange;
+  const cursorLeaveRef = useRef(onCursorLeave);
+  cursorLeaveRef.current = onCursorLeave;
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
   const pendingOptionRef = useRef<EChartsOption | null>(option);
+  const navigationStyleRef = useRef(navigationStyleKey);
   // 用 ref 持有最新的回调，避免回调身份变化触发 init effect 重建
   const adaptorRef = useRef<VisibleRangeAdaptor | undefined>(
     onVisibleRangeChange,
@@ -124,6 +131,31 @@ export function EChart({
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
+
+    let drag: { id: number; x: number; y: number; range: ViewRange; active: boolean } | null = null;
+    const readRange = (chart: echarts.ECharts): ViewRange => {
+      const zoom = (chart.getOption() as { dataZoom?: ViewRange[] }).dataZoom?.[0];
+      return zoom && Number.isFinite(zoom.start) && Number.isFinite(zoom.end)
+        ? { start: zoom.start, end: zoom.end } : { start: 0, end: 100 };
+    };
+    const stampRange = (chart: echarts.ECharts) => {
+      const range = readRange(chart);
+      container.dataset.rangeStart = String(range.start);
+      container.dataset.rangeEnd = String(range.end);
+      container.dataset.zoomed = String(range.end - range.start < 99.9999);
+    };
+    const plotWidth = (chart: echarts.ECharts) => {
+      const raw = (chart.getOption() as { grid?: { left?: number | string; right?: number | string }[] }).grid?.[0];
+      const offset = (value: number | string | undefined) => typeof value === "number" ? value
+        : typeof value === "string" ? parseFloat(value) * (value.endsWith("%") ? container.clientWidth / 100 : 1) : 0;
+      return Math.max(1, container.clientWidth - offset(raw?.left) - offset(raw?.right));
+    };
+    const applyRange = (chart: echarts.ECharts, next: ViewRange) => {
+      const previous = readRange(chart);
+      if (Math.abs(previous.start - next.start) < 1e-8 && Math.abs(previous.end - next.end) < 1e-8) return;
+      chart.dispatchAction({ type: "dataZoom", ...next });
+      stampRange(chart);
+    };
 
     const resize = () => {
       const chart = chartRef.current;
@@ -139,12 +171,18 @@ export function EChart({
     const DEBOUNCE_MS = 120;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     const onDataZoom = () => {
+      const current = chartRef.current;
+      if (current) {
+        stampRange(current);
+        current.dispatchAction({ type: "hideTip" });
+        cursorLeaveRef.current?.();
+      }
       if (debounceTimer !== null) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
         const chart = chartRef.current;
         const adaptor = adaptorRef.current;
-        if (!chart || !adaptor) return;
+        if (!chart) return;
         const zoom = (
           chart.getOption() as {
             dataZoom?: Array<{ start: number; end: number }>;
@@ -154,7 +192,7 @@ export function EChart({
           rangeCallbackRef.current?.({ start: zoom.start, end: zoom.end });
         const visibleSec = computeVisibleDurationSec(chart);
         if (visibleSec === null) return;
-        const patch = adaptor(visibleSec, chart.getWidth());
+        const patch = adaptor?.(visibleSec, chart.getWidth());
         if (!patch) return;
         chart.setOption(patch);
       }, DEBOUNCE_MS);
@@ -166,6 +204,7 @@ export function EChart({
       const chart = echarts.init(container, undefined, { renderer: "svg" });
       chartRef.current = chart;
       chart.on("updateAxisPointer", (event: unknown) => {
+        if (drag?.active) return;
         const value = (event as { axesInfo?: Array<{ value: number }> })
           .axesInfo?.[0]?.value;
         if (typeof value === "number" && Number.isFinite(value))
@@ -179,6 +218,7 @@ export function EChart({
           { silent: true },
         );
       adaptVisibleRange(chart, adaptorRef.current);
+      stampRange(chart);
       chart.on("datazoom", onDataZoom);
     };
 
@@ -190,8 +230,22 @@ export function EChart({
     const onWheel = (e: WheelEvent) => {
       // ECharts 6 consumes wheel before checking its modifier setting. Keep the
       // native scroll default while stopping that event from reaching the renderer.
+      if (e.ctrlKey || e.metaKey) {
+        e.stopPropagation();
+        return;
+      }
       if (!e.altKey) {
         e.stopPropagation();
+        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? container.clientHeight : 1;
+        const dx = e.deltaX * unit, dy = e.deltaY * unit;
+        if (!e.shiftKey && !(Math.abs(dx) > 4 && Math.abs(dx) > Math.abs(dy) * 1.35)) return;
+        e.preventDefault();
+        const chart = chartRef.current;
+        if (chart) {
+          const range = readRange(chart);
+          const delta = e.shiftKey ? (Math.abs(dx) > Math.abs(dy) ? dx : dy) : dx;
+          applyRange(chart, panViewRange(range, delta * (range.end - range.start) / plotWidth(chart)));
+        }
         return;
       }
       const chart = chartRef.current;
@@ -210,6 +264,48 @@ export function EChart({
       passive: false,
     });
 
+    const onPointerDown = (event: PointerEvent) => {
+      const chart = chartRef.current;
+      if (!chart || event.button !== 0 || !event.isPrimary || drag) return;
+      const range = readRange(chart);
+      if (range.end - range.start >= 99.9999) return;
+      const bounds = container.getBoundingClientRect();
+      if (!chart.containPixel({ gridIndex: 0 }, [event.clientX - bounds.left, event.clientY - bounds.top])) return;
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, range, active: event.pointerType === "mouse" };
+      if (drag.active) {
+        container.setPointerCapture(event.pointerId);
+        container.classList.add("is-panning");
+        chart.dispatchAction({ type: "hideTip" });
+        cursorLeaveRef.current?.();
+      }
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      const chart = chartRef.current;
+      if (!drag || !chart || event.pointerId !== drag.id) return;
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      if (!drag.active) {
+        if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) { drag = null; return; }
+        if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+        drag.active = true;
+        container.setPointerCapture(event.pointerId);
+        container.classList.add("is-panning");
+      }
+      event.preventDefault();
+      applyRange(chart, panViewRange(drag.range, -dx * (drag.range.end - drag.range.start) / plotWidth(chart)));
+    };
+    const stopDrag = () => {
+      const previous = drag;
+      drag = null;
+      container.classList.remove("is-panning");
+      if (previous && container.hasPointerCapture(previous.id)) container.releasePointerCapture(previous.id);
+    };
+    const onPointerEnd = (event: PointerEvent) => { if (event.pointerId === drag?.id) stopDrag(); };
+    container.addEventListener("pointerdown", onPointerDown, { capture: true });
+    container.addEventListener("pointermove", onPointerMove, { capture: true });
+    container.addEventListener("pointerup", onPointerEnd);
+    container.addEventListener("pointercancel", onPointerEnd);
+    container.addEventListener("lostpointercapture", onPointerEnd);
+
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(() => {
@@ -227,7 +323,19 @@ export function EChart({
       observer?.disconnect();
       window.removeEventListener("resize", resize);
       container.removeEventListener("wheel", onWheel, { capture: true });
-      if (debounceTimer !== null) clearTimeout(debounceTimer);
+      container.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      container.removeEventListener("pointermove", onPointerMove, { capture: true });
+      container.removeEventListener("pointerup", onPointerEnd);
+      container.removeEventListener("pointercancel", onPointerEnd);
+      container.removeEventListener("lostpointercapture", onPointerEnd);
+      stopDrag();
+      if (debounceTimer !== null) {
+        clearTimeout(debounceTimer);
+        // An empty stream or a focus change can remove the chart before its
+        // trailing callback. Preserve the last selected window for recovery.
+        const pending = chartRef.current;
+        if (pending) rangeCallbackRef.current?.(readRange(pending));
+      }
       const chart = chartRef.current;
       if (chart) {
         chart.off("datazoom", onDataZoom);
@@ -239,12 +347,22 @@ export function EChart({
 
   // option 变化时增量 setOption；剔除 dataZoom 字段，避免每次实时数据追加
   // 都触发 dataZoom 与 axis 的内部重连（这会与用户拖动 slider 撞车，
-  // 是实时页比报告页明显不跟手的主因之一）。dataZoom 配置是静态的，
-  // 初始 setOption 已经设置完毕，后续 merge 不需要再带它。
+  // 是实时页比报告页明显不跟手的主因之一）。仅主题配色变化时更新
+  // dataZoom，并恢复实例中的实际窗口，避免覆盖尚未同步的平移。
   useEffect(() => {
     pendingOptionRef.current = option;
+    const styleChanged = navigationStyleRef.current !== navigationStyleKey;
+    navigationStyleRef.current = navigationStyleKey;
     const chart = chartRef.current;
     if (!chart) return;
+    if (styleChanged) {
+      const range = (chart.getOption() as { dataZoom?: ViewRange[] }).dataZoom?.[0];
+      chart.setOption(option);
+      if (range && Number.isFinite(range.start) && Number.isFinite(range.end))
+        chart.dispatchAction({ type: "dataZoom", start: range.start, end: range.end }, { silent: true });
+      adaptVisibleRange(chart, adaptorRef.current);
+      return;
+    }
     const { dataZoom: _omitDataZoom, ...rest } = option as Record<
       string,
       unknown
@@ -252,12 +370,18 @@ export function EChart({
     void _omitDataZoom;
     chart.setOption(rest as EChartsOption);
     adaptVisibleRange(chart, adaptorRef.current);
-  }, [option]);
+  }, [option, navigationStyleKey]);
 
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !viewRange) return;
     chart.dispatchAction({ type: "dataZoom", ...viewRange }, { silent: true });
+    const container = containerRef.current;
+    if (container) {
+      container.dataset.rangeStart = String(viewRange.start);
+      container.dataset.rangeEnd = String(viewRange.end);
+      container.dataset.zoomed = String(viewRange.end - viewRange.start < 99.9999);
+    }
     adaptVisibleRange(chart, adaptorRef.current);
   }, [viewRange]);
 

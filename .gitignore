@@ -59,6 +59,9 @@ junit.xml
 /reports/
 /output/playwright/
 
+# Local interaction prototypes; never publish with project source
+/demo/
+
 # Frontend
 frontend/node_modules/
 frontend/.vite/

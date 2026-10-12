@@ -20,6 +20,7 @@ import {
 import { metricStatusText } from "../lib/status";
 import { useTheme } from "../theme";
 import { EChart } from "./EChart";
+import { panViewRange, zoomViewRange, type ViewRange } from "../lib/chart-navigation";
 
 export function MetricChart({
   detail,
@@ -45,23 +46,38 @@ export function MetricChart({
   const position = Math.min(cursor ?? duration, duration);
   const onCursorChange = (time: number) =>
     setCursor(Math.max(0, Math.min(time, duration)));
+  const minimumSpan = duration > 0 ? Math.min(100, 100 / duration) : 100;
+  const changeRange = (range: ViewRange) => {
+    onViewRangeChange(range);
+    setCursor(null);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const bounds = {
-      start: (duration * viewRange.start) / 100,
-      end: (duration * viewRange.end) / 100,
-    };
-    const current = Math.max(bounds.start, Math.min(position, bounds.end));
-    if (event.key === "Home") onCursorChange(bounds.start);
-    else if (event.key === "End") onCursorChange(bounds.end);
-    else if (event.key === "ArrowLeft")
-      onCursorChange(Math.max(bounds.start, current - 1));
-    else if (event.key === "ArrowRight")
-      onCursorChange(Math.min(bounds.end, current + 1));
-    else if (event.key === "Escape") setCursor(null);
-    else return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const span = viewRange.end - viewRange.start;
+    if (event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+      changeRange(panViewRange(viewRange, span * (event.key === "ArrowLeft" ? -.1 : .1)));
+    } else if (["+", "=", "-"].includes(event.key)) {
+      changeRange(zoomViewRange(viewRange, event.key === "-" ? 2 : .5, minimumSpan));
+    } else if (event.key === "0") {
+      changeRange({ start: 0, end: 100 });
+    } else {
+      const bounds = {
+        start: (duration * viewRange.start) / 100,
+        end: (duration * viewRange.end) / 100,
+      };
+      const current = Math.max(bounds.start, Math.min(position, bounds.end));
+      if (event.key === "Home") onCursorChange(bounds.start);
+      else if (event.key === "End") onCursorChange(bounds.end);
+      else if (event.key === "ArrowLeft")
+        onCursorChange(Math.max(bounds.start, current - 1));
+      else if (event.key === "ArrowRight")
+        onCursorChange(Math.min(bounds.end, current + 1));
+      else if (event.key === "Escape") setCursor(null);
+      else return;
+    }
     event.preventDefault();
   };
-  const { palette } = useTheme();
+  const { palette, resolvedTheme } = useTheme();
   const definition = detail.definitions?.find(def => def.metric_id === spec.metricName);
   const group = definition?.group ?? (
     /memory|footprint|resident|_pss_|_rss_/.test(spec.metricName) ? "memory"
@@ -139,23 +155,30 @@ export function MetricChart({
             </span>
           </span>
         </button>
-        <button
-          type="button"
-          className="quiet-btn track-reset"
-          disabled={viewRange.start === 0 && viewRange.end === 100}
-          aria-label={`还原${spec.title}缩放`}
-          onClick={() => {
-            onViewRangeChange({ start: 0, end: 100 });
-            setCursor(null);
-          }}
-        >
-          还原缩放
-        </button>
       </div>
+      <div className="track-chart">
+        <div className="track-navigation">
+          <span className="track-range">
+            {formatDuration(duration * viewRange.start / 100)} — {formatDuration(duration * viewRange.end / 100)}
+          </span>
+          <div className="track-navigation-actions">
+            <button type="button" aria-label={`${spec.title}向前平移`} disabled={!hasData || viewRange.start <= 0}
+              onClick={() => changeRange(panViewRange(viewRange, -(viewRange.end - viewRange.start) * .6))}>向前</button>
+            <button type="button" aria-label={`${spec.title}向后平移`} disabled={!hasData || viewRange.end >= 100}
+              onClick={() => changeRange(panViewRange(viewRange, (viewRange.end - viewRange.start) * .6))}>向后</button>
+            <button type="button" aria-label={`${spec.title}缩小`} disabled={!hasData || viewRange.end - viewRange.start >= 100}
+              onClick={() => changeRange(zoomViewRange(viewRange, 2, minimumSpan))}>缩小</button>
+            <button type="button" aria-label={`${spec.title}放大`} disabled={!hasData || viewRange.end - viewRange.start <= minimumSpan * 1.0001}
+              onClick={() => changeRange(zoomViewRange(viewRange, .5, minimumSpan))}>放大</button>
+            <button type="button" className="track-reset" aria-label={`还原${spec.title}缩放`}
+              disabled={viewRange.start === 0 && viewRange.end === 100} onClick={() => changeRange({ start: 0, end: 100 })}>全程</button>
+          </div>
+        </div>
       {hasData ? (
         <EChart
           className="metric-echart"
           option={option}
+          navigationStyleKey={`${resolvedTheme}:${color}`}
           minVisibleSec={1}
           viewRange={viewRange}
           onViewRangeChange={onViewRangeChange}
@@ -164,13 +187,14 @@ export function MetricChart({
           onCursorChange={onCursorChange}
           onCursorLeave={() => setCursor(null)}
           onKeyDown={onKeyDown}
-          ariaLabel={`${spec.selectionTitle ?? spec.title}图表，左右方向键查看样本，Home 和 End 跳到两端，Esc 返回最新`}
+          ariaLabel={`${spec.selectionTitle ?? spec.title}图表，左右方向键查看样本，Shift 加方向键平移，加减键缩放，0 查看全程，Home 和 End 跳到两端，Esc 返回最新`}
           describedBy={readoutId}
           onVisibleRangeChange={onVisibleRangeChange}
         />
       ) : (
         <div className="track-empty">{emptyText}</div>
       )}
+      </div>
     </div>
   );
 }

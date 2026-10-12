@@ -30,7 +30,7 @@ export function MetricChartGrid({ detail }: { detail: SessionDetail | null }) {
       <div className="timeline-head">
         <div>
           <h2>性能轨道</h2>
-          <p>滚轮翻页 · Option / Alt + 滚轮缩放 · 拖动查看</p>
+          <p>纵向滚轮翻页 · 横滑 / Shift + 滚轮平移 · Option / Alt + 滚轮缩放</p>
         </div>
         <div className="track-tools">
           <label className="track-view-select">
@@ -90,7 +90,7 @@ export function MetricChartGrid({ detail }: { detail: SessionDetail | null }) {
       {!specs.length ? <div className="empty">正在等待采样数据…</div> : null}
       <div className="timeline-footer">
         <span>
-          悬停查看实际样本；键盘 ← → 查看读数，Esc 返回最新。断线表示数据缺失。
+          拖动图表或下方时间滑块平移；← → 查看读数，Shift + ← → 平移，+ / − 缩放，0 查看全程，Esc 返回最新。断线表示数据缺失。
         </span>
       </div>
     </div>

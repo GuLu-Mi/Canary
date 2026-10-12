@@ -39,6 +39,8 @@ canary = [
   "web/index.html",
   "web/assets/*.js",
   "web/assets/*.css",
+  "web/assets/*.svg",
+  "web/assets/*.ico",
 ]
 
 [tool.setuptools.exclude-package-data]

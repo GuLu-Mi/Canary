@@ -31,6 +31,29 @@ vi.mock("./EChart", () => ({
 afterEach(cleanup);
 
 describe("track interactions", () => {
+  it("pans and zooms only the selected track with its controls", () => {
+    const { container } = render(<ThemeProvider><MetricChartGrid detail={sessionDetailFixture} /></ThemeProvider>);
+    const chart = (name: string) => container.querySelector(`[data-metric="${name}"] .test-chart`)!;
+    fireEvent.click(chart("cpu_usage"));
+    fireEvent.click(screen.getByRole("button", { name: "CPU 使用率向后平移" }));
+    expect(chart("cpu_usage")).toHaveAttribute("data-range", "48-78");
+    expect(chart("phys_footprint_mb")).toHaveAttribute("data-range", "0-100");
+    fireEvent.click(screen.getByRole("button", { name: "CPU 使用率放大" }));
+    expect(chart("cpu_usage")).toHaveAttribute("data-range", "55.5-70.5");
+    fireEvent.click(screen.getByRole("button", { name: "还原CPU 使用率缩放" }));
+    expect(chart("cpu_usage")).toHaveAttribute("data-range", "0-100");
+  });
+  it("keeps reading keys and adds modified panning without consuming browser shortcuts", () => {
+    const { container } = render(<ThemeProvider><MetricChartGrid detail={sessionDetailFixture} /></ThemeProvider>);
+    const cpu = container.querySelector('[data-metric="cpu_usage"] .test-chart')!;
+    fireEvent.click(cpu);
+    fireEvent.keyDown(cpu, { key: "ArrowRight", shiftKey: true });
+    expect(cpu).toHaveAttribute("data-range", "33-63");
+    const browserZoom = new KeyboardEvent("keydown", { key: "=", ctrlKey: true, bubbles: true, cancelable: true });
+    cpu.dispatchEvent(browserZoom);
+    expect(browserZoom.defaultPrevented).toBe(false);
+    expect(cpu).toHaveAttribute("data-range", "33-63");
+  });
   it("keeps each metric zoom across focus, overview, and individual reset", () => {
     const { container } = render(
       <ThemeProvider>
